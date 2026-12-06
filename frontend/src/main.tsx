@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
+import { ErrorsProvider } from './hooks/useErrors';
 import './index.css';
 
 const queryClient = new QueryClient({
@@ -16,7 +17,9 @@ if (!root) throw new Error('#root element missing');
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <App />
+      <ErrorsProvider>
+        <App />
+      </ErrorsProvider>
     </QueryClientProvider>
   </StrictMode>,
 );
