@@ -15,3 +15,6 @@ backend/data/*.db-*
 
 # Local Claude Code settings
 .claude/settings.local.json
+
+# TypeScript incremental build cache
+*.tsbuildinfo
