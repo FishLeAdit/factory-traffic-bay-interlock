@@ -1,5 +1,6 @@
 import type { JunctionView } from '../api/types';
 import { formatSeconds, remainingMs, stageProgress } from '../hooks/useServerClock';
+import { dirName, emergencyFocus } from '../lib/emergency';
 import { ModePill } from './ui';
 
 const CONTROLLER_TEXT: Record<string, string> = {
@@ -27,8 +28,10 @@ export function StatusStrip({ junction, now }: { junction: JunctionView; now: nu
         : ''
       : `${junction.active_phase ?? ''}${junction.next_phase && junction.next_phase !== junction.active_phase ? `, next ${junction.next_phase}` : ''}`;
 
+  const focus = emergencyFocus(junction);
   let timer: string;
   if (pending) timer = `Waiting for ACK, timeout in ${formatSeconds(ackLeft)}`;
+  else if (focus?.holding) timer = `Holding green for the emergency at ${dirName(focus.direction)}`;
   else if (junction.stage === 'GREEN') timer = stageLeft && stageLeft > 0 ? `Min green ${formatSeconds(stageLeft)}` : 'Min green done';
   else timer = `${formatSeconds(stageLeft)} left`;
 

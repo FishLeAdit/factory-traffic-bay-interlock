@@ -29,8 +29,19 @@ export function SimulationPanel({ junction, paused = false }: { junction: Juncti
   const traffic = useTrafficSimulation(junction, simulateTraffic, paused);
 
   const id = junction.id;
-  // Brief §4.4: disabled button states during transitions.
+  // Brief §4.4: disabled button states during transitions. Manual green is also refused (409) while
+  // an emergency has priority or the junction is faulted, so it is disabled then too, with the reason.
   const transition = junction.stage !== 'GREEN' || junction.pending_command !== null;
+  const emergency = junction.mode === 'EMERGENCY';
+  const faulted = junction.mode === 'DEGRADED' || junction.mode === 'FAIL_SAFE';
+  const manualBlocked = transition || emergency || faulted;
+  const manualNote = emergency
+    ? 'Unavailable while an emergency vehicle has priority. Clear the emergency vehicles, or turn on Simulate traffic, to continue.'
+    : faulted
+      ? 'Unavailable while the junction is in a fault. Recover first: the controller confirms all-red, then Return to automatic.'
+      : transition
+        ? 'Manual green is unavailable while the lights are changing. It comes back once the junction settles on a green.'
+        : `Manual green holds that phase green for 120 s, acting as ${OPERATOR_ID}. An emergency vehicle cancels it.`;
   const controllerOffline = junction.controller_sim.mode === 'OFFLINE';
   const noPending = junction.pending_command === null;
 
@@ -159,7 +170,7 @@ export function SimulationPanel({ junction, paused = false }: { junction: Juncti
         <legend>Operator</legend>
         <div className="btn-row">
           {junction.config.phases.map((p) => (
-            <button key={p.id} type="button" disabled={transition} onClick={() => manualGreen(p.id)}>
+            <button key={p.id} type="button" disabled={manualBlocked} onClick={() => manualGreen(p.id)}>
               Manual green {p.id}
             </button>
           ))}
@@ -167,11 +178,7 @@ export function SimulationPanel({ junction, paused = false }: { junction: Juncti
             Return to automatic
           </button>
         </div>
-        <p className="hint">
-          {transition
-            ? 'Manual green is unavailable while the lights are changing. It comes back once the junction settles on a green.'
-            : `Manual green holds that phase green for 120 s, acting as ${OPERATOR_ID}. An emergency vehicle cancels it.`}
-        </p>
+        <p className="hint">{manualNote}</p>
       </fieldset>
 
       <fieldset className="group" disabled={busy}>

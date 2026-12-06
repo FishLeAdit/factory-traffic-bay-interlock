@@ -644,8 +644,10 @@ not green.
   - in a fault the floor is taped off like an unsafe bay: amber/black tape for DEGRADED, red/white
     for FAIL_SAFE.
 - **Details:** only what currently applies: fault alerts (including `EMERGENCY_DURING_FAULT`), the
-  pending controller command and its ACK timeout, a manual override and its expiry, queued
-  emergencies. Scheduler scores are under "Scheduler details".
+  pending controller command and its ACK timeout, a manual override and its expiry. During an
+  emergency it says which emergency vehicle is being served, what the junction is holding for, who
+  is next, and how to move on (the status strip's timer cell says the same in short). Scheduler
+  scores are under "Scheduler details".
 - **Simulation:**
   - *Vehicles:* each direction has four icon buttons (emergency vehicle, truck, forklift, employee
     vehicle; a guide above them names each icon). One click adds that vehicle to that approach.
@@ -654,8 +656,9 @@ not green.
     on green, until something reports them gone. **Clear all queues** empties every queue.
     **Simulate traffic** (off by default) plays the stop-line sensors: every 1.5 s the front
     vehicle on each approach with a confirmed green drives through.
-  - *Operator:* **Manual green** per phase (disabled while the lights are changing, with a note
-    saying why) and **Return to automatic**.
+  - *Operator:* **Manual green** per phase and **Return to automatic**. Manual green is disabled while
+    the lights are changing, while an emergency vehicle has priority, and during a fault, with a note
+    saying why and what to do next.
   - *Controller (simulation):* mode **Auto ACK** (confirms every command after 0.3 s), **Manual** (you
     answer) or **Offline**; replies **ACK**, **NACK**, **Offline**, **Delayed ACK 5 s**, **Diverge**.
 - **Concurrent stress test:** fires five conflicting requests in the same tick and lists each

@@ -1,5 +1,6 @@
 import type { JunctionView } from '../api/types';
 import { formatSeconds, remainingMs } from '../hooks/useServerClock';
+import { dirName, emergencyFocus } from '../lib/emergency';
 
 /** Fault reasons from the engine, in operator language. */
 const FAULT_TEXT: Record<string, string> = {
@@ -32,7 +33,9 @@ export function DetailsPanel({ junction, now }: { junction: JunctionView; now: n
   const emergencyDuringFault = fault && junction.emergency_queue.length > 0;
   const ackLeft = remainingMs(pending?.ack_deadline, now);
   const manualLeft = remainingMs(junction.manual?.expires_at, now);
+  const focus = emergencyFocus(junction);
   const nothing = !fault && !pending && !junction.manual && junction.emergency_queue.length === 0;
+  const hasRows = pending !== null || junction.manual !== null || (junction.emergency_queue.length > 0 && !focus);
 
   return (
     <div className="details">
@@ -49,10 +52,30 @@ export function DetailsPanel({ junction, now }: { junction: JunctionView; now: n
           the controller must confirm all-red (ACK), then press <em>Return to automatic</em>.
         </div>
       ) : null}
+      {focus ? (
+        <div className="alert alert--emergency" role="status">
+          {focus.holding ? (
+            <>
+              <strong>Serving the emergency vehicle at {dirName(focus.direction)} first:</strong> {focus.phase} stays green until it is
+              cleared.
+            </>
+          ) : (
+            <>
+              <strong>Clearing the way for the emergency vehicle at {dirName(focus.direction)}:</strong> switching to {focus.phase} through
+              yellow and all-red.
+            </>
+          )}
+          {focus.ahead > 0
+            ? ` It has ${focus.ahead} ${focus.ahead === 1 ? 'vehicle' : 'vehicles'} ahead of it on ${dirName(focus.direction)}, which go through first.`
+            : ''}
+          {focus.next.length > 0 ? ` Next: ${focus.next.map(dirName).join(', then ')}.` : ''}
+          {focus.holding ? ` Press Clear on ${dirName(focus.direction)} once it has gone through, or turn on Simulate traffic.` : ''}
+        </div>
+      ) : null}
 
       {nothing ? (
         <p className="muted small">Controller in sync. No manual override or emergency.</p>
-      ) : (
+      ) : !hasRows ? null : (
         <dl className="kvs">
           {pending ? (
             <Row label="Pending command">
@@ -65,8 +88,8 @@ export function DetailsPanel({ junction, now }: { junction: JunctionView; now: n
               <strong>{junction.manual.phase}</strong> by {junction.manual.operator_id}, <span className="mono">expires in {formatSeconds(manualLeft)}</span>
             </Row>
           ) : null}
-          {junction.emergency_queue.length > 0 ? (
-            <Row label="Emergency queue">{junction.emergency_queue.map((e) => `${e.vehicle_id} (${e.direction})`).join(' → ')}</Row>
+          {junction.emergency_queue.length > 0 && !focus ? (
+            <Row label="Emergency queue">{junction.emergency_queue.map((e) => dirName(e.direction)).join(', then ')}</Row>
           ) : null}
         </dl>
       )}
