@@ -51,6 +51,27 @@ export function SimulationPanel({ junction }: { junction: JunctionView }) {
     if (v) sendJob(`${TYPE_LABEL[v.vehicle_type]} clears ${d}`, () => api.sendTelemetry(clearance(id, v, d)));
   };
 
+  /**
+   * Clears every queued vehicle by sending a normal VEHICLE_CLEARED event for each one, through the
+   * same validation, dedup, mailbox and audit as real telemetry. No state is reset directly and no
+   * history is removed; clearing the last emergency vehicle ends EMERGENCY by the normal rule.
+   */
+  const clearAll = () =>
+    run({
+      label: 'Clear all queues',
+      run: async () => {
+        const queued = DIRECTIONS.flatMap((d) => junction.queues[d].vehicles.map((v) => ({ d, v })));
+        const results = await Promise.all(queued.map(({ d, v }) => api.sendTelemetry(clearance(id, v, d))));
+        const cleared = results.filter((r) => r.data.status === 'accepted').length;
+        return [
+          {
+            ...row('Clear all queues', { status: 202, data: { status: 'accepted' } }),
+            text: `${cleared} of ${queued.length} queued vehicle(s) cleared via VEHICLE_CLEARED events`,
+          },
+        ];
+      },
+    });
+
   const manualGreen = (phase: string) =>
     sendJob(`Manual green ${phase}`, () =>
       api.sendCommand(id, { type: 'MANUAL_GREEN_REQUEST', command_id: newCommandId(), phase, operator_id: OPERATOR_ID }),
@@ -106,6 +127,17 @@ export function SimulationPanel({ junction }: { junction: JunctionView }) {
               </button>
             </div>
           ))}
+        </div>
+        <div className="btn-row">
+          <button
+            type="button"
+            className="btn-quiet"
+            disabled={junction.queue_total === 0}
+            title="Sends a VEHICLE_CLEARED event for every queued vehicle (audited like real telemetry)"
+            onClick={clearAll}
+          >
+            Clear all queues ({junction.queue_total})
+          </button>
         </div>
       </fieldset>
 

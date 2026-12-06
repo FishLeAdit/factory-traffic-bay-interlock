@@ -9,7 +9,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "db:reset": "node scripts/reset-db.mjs"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
