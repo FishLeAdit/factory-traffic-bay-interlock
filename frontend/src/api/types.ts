@@ -17,7 +17,7 @@ export type SignalMap = Record<Direction, Signal>;
 export type ActualSignalMap = Record<Direction, ActualSignal>;
 
 export type SimControllerMode = 'AUTO_ACK' | 'MANUAL' | 'OFFLINE';
-export type SimResponse = 'ACK' | 'NACK' | 'OFFLINE' | 'DELAYED_ACK';
+export type SimResponse = 'ACK' | 'NACK' | 'OFFLINE' | 'DELAYED_ACK' | 'DIVERGE' | 'UNSAFE';
 
 export interface VehicleView {
   vehicle_id: string;
@@ -135,6 +135,19 @@ export interface CommandResult {
   command_id: string | null;
   duplicate: boolean;
   junction: JunctionView;
+}
+
+export interface TimingOverrides {
+  yellow_ms?: number;
+  all_red_ms?: number;
+  min_green_ms?: number;
+  max_green_ms?: number;
+}
+
+export interface CreateJunctionBody {
+  id: string;
+  name: string;
+  timings?: TimingOverrides;
 }
 
 export interface HistoryFilters {

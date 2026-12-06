@@ -1,10 +1,16 @@
-import type { ControllerCommand } from '../../domain/index.js';
+import type { ControllerCommand, SignalMap } from '../../domain/index.js';
 import type { ControllerFeedback, FeedbackHandler, SignalController } from './SignalController.js';
 
 export const SIM_CONTROLLER_MODES = ['AUTO_ACK', 'MANUAL', 'OFFLINE'] as const;
 export type SimControllerMode = (typeof SIM_CONTROLLER_MODES)[number];
 
-export const SIM_RESPONSES = ['ACK', 'NACK', 'OFFLINE', 'DELAYED_ACK'] as const;
+/**
+ * Replies an operator can make the simulated controller send:
+ *   ACK / NACK / OFFLINE / DELAYED_ACK  as named
+ *   DIVERGE  ACK, but the lamps report a different (safe) state than commanded -> DEGRADED
+ *   UNSAFE   ACK, but the lamps report conflicting greens (a broken controller) -> FAIL_SAFE
+ */
+export const SIM_RESPONSES = ['ACK', 'NACK', 'OFFLINE', 'DELAYED_ACK', 'DIVERGE', 'UNSAFE'] as const;
 export type SimResponse = (typeof SIM_RESPONSES)[number];
 
 export const DEFAULT_AUTO_ACK_DELAY_MS = 300;
@@ -12,7 +18,7 @@ export const DEFAULT_DELAYED_ACK_MS = 5000;
 
 export class ControllerSimError extends Error {
   constructor(
-    readonly code: 'CONTROLLER_OFFLINE',
+    readonly code: 'CONTROLLER_OFFLINE' | 'CANNOT_DIVERGE',
     message: string,
   ) {
     super(message);
@@ -40,6 +46,8 @@ export class SimulatedController implements SignalController {
   private handler: FeedbackHandler | null = null;
   private readonly modes = new Map<string, SimControllerMode>();
   private readonly lastSent = new Map<string, ControllerCommand>();
+  /** The command before lastSent: what the lamps were showing, for DIVERGE on an ALL_RED command. */
+  private readonly previousSent = new Map<string, ControllerCommand>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   readonly autoAckDelayMs: number;
 
@@ -52,6 +60,8 @@ export class SimulatedController implements SignalController {
   }
 
   send(junctionId: string, command: ControllerCommand): void {
+    const before = this.lastSent.get(junctionId);
+    if (before) this.previousSent.set(junctionId, before);
     this.lastSent.set(junctionId, command);
     if (this.mode(junctionId) === 'AUTO_ACK') {
       this.schedule(junctionId, { result: 'ACK', command_id: command.command_id }, this.autoAckDelayMs, () => this.mode(junctionId) === 'AUTO_ACK');
@@ -93,8 +103,31 @@ export class SimulatedController implements SignalController {
     const command_id = req.command_id ?? this.lastSent.get(junctionId)?.command_id;
     const delay_ms = req.result === 'DELAYED_ACK' ? (req.delay_ms ?? DEFAULT_DELAYED_ACK_MS) : (req.delay_ms ?? 0);
     const result = req.result === 'NACK' ? 'NACK' : 'ACK';
-    this.schedule(junctionId, { result, command_id }, delay_ms, () => this.mode(junctionId) !== 'OFFLINE');
+    const reported_signals = req.result === 'DIVERGE' || req.result === 'UNSAFE' ? this.faultySignals(junctionId, req.result) : undefined;
+    this.schedule(
+      junctionId,
+      { result, command_id, ...(reported_signals ? { reported_signals } : {}) },
+      delay_ms,
+      () => this.mode(junctionId) !== 'OFFLINE',
+    );
     return { command_id: command_id ?? null, delay_ms };
+  }
+
+  /**
+   * What a misbehaving controller reports.
+   *   UNSAFE:  every approach GREEN (conflicting greens).
+   *   DIVERGE: a safe state that differs from the command. A command that shows any colour is
+   *            reported as all RED (lamps failed to light); an ALL_RED command is reported as the
+   *            previous command's signals (lamps stuck on the old state).
+   */
+  private faultySignals(junctionId: string, kind: 'DIVERGE' | 'UNSAFE'): SignalMap {
+    if (kind === 'UNSAFE') return { NORTH: 'GREEN', SOUTH: 'GREEN', EAST: 'GREEN', WEST: 'GREEN' };
+    const commanded = this.lastSent.get(junctionId)?.signals;
+    const allRed: SignalMap = { NORTH: 'RED', SOUTH: 'RED', EAST: 'RED', WEST: 'RED' };
+    if (commanded && Object.values(commanded).some((s) => s !== 'RED')) return allRed;
+    const previous = this.previousSent.get(junctionId)?.signals;
+    if (previous && Object.values(previous).some((s) => s !== 'RED')) return { ...previous };
+    throw new ControllerSimError('CANNOT_DIVERGE', 'no differing state to report: the last two commands were both ALL_RED');
   }
 
   dispose(): void {

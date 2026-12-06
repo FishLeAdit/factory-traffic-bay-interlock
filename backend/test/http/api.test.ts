@@ -251,6 +251,29 @@ describe('HTTP API', () => {
       expect(r).toMatchObject({ status: 202, body: { status: 'scheduled', delay_ms: 5000 } });
     });
 
+    it('DIVERGE: controller ACKs but reports different signals -> DEGRADED, actual shows what was reported', async () => {
+      await post('/controller/mode', { junction_id: 'junction-a', mode: 'MANUAL' });
+      await post('/junctions/junction-a/commands', { type: 'MANUAL_GREEN_REQUEST', phase: 'EW', operator_id: 'alice' });
+      await api.advance(250);
+      const r = await post('/controller/ack', { junction_id: 'junction-a', result: 'DIVERGE' });
+      expect(r).toMatchObject({
+        status: 202,
+        body: { status: 'delivered', junction: { mode: 'DEGRADED', fault_reason: 'STATE_DIVERGENCE', stage: 'ALL_RED' } },
+      });
+      expect(r.body.junction.actual_signals).toEqual({ NORTH: 'RED', SOUTH: 'RED', EAST: 'RED', WEST: 'RED' });
+      const h = await get('/junctions/junction-a/history?event_type=STATE_DIVERGENCE');
+      expect(h.body.items).toHaveLength(1);
+    });
+
+    it('UNSAFE: controller reports conflicting greens -> FAIL_SAFE, actual UNKNOWN', async () => {
+      await post('/controller/mode', { junction_id: 'junction-a', mode: 'MANUAL' });
+      await post('/junctions/junction-a/commands', { type: 'MANUAL_GREEN_REQUEST', phase: 'EW', operator_id: 'alice' });
+      await api.advance(250);
+      const r = await post('/controller/ack', { junction_id: 'junction-a', result: 'UNSAFE' });
+      expect(r.body.junction).toMatchObject({ mode: 'FAIL_SAFE', fault_reason: 'UNSAFE_ACTUAL_REPORTED' });
+      expect(r.body.junction.actual_signals).toEqual({ NORTH: 'UNKNOWN', SOUTH: 'UNKNOWN', EAST: 'UNKNOWN', WEST: 'UNKNOWN' });
+    });
+
     it('validation: unknown result is 400', async () => {
       expect((await post('/controller/ack', { junction_id: 'junction-a', result: 'MAYBE' })).status).toBe(400);
     });

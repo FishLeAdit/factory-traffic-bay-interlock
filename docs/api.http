@@ -373,6 +373,21 @@ Content-Type: application/json
 
 { "junction_id": "{{j}}", "result": "DELAYED_ACK", "delay_ms": 5000 }
 
+### (RETURN_TO_AUTOMATIC once the fail-safe ALL_RED is ACKed, then trigger another switch so a command is pending)
+
+### DIVERGE: controller ACKs but reports different (safe) signals -> DEGRADED, audited STATE_DIVERGENCE
+### A command that lights anything is reported as all RED; an ALL_RED command as the previous state.
+POST {{base}}/controller/ack
+Content-Type: application/json
+
+{ "junction_id": "{{j}}", "result": "DIVERGE" }
+
+### UNSAFE: controller reports conflicting greens -> FAIL_SAFE immediately, actual = UNKNOWN
+POST {{base}}/controller/ack
+Content-Type: application/json
+
+{ "junction_id": "{{j}}", "result": "UNSAFE" }
+
 ### Controller OFFLINE -> FAIL_SAFE, actual = UNKNOWN
 POST {{base}}/controller/mode
 Content-Type: application/json

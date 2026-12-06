@@ -13,7 +13,8 @@ export function controllerRouter(ctx: HttpContext): Router {
   const { registry, controller } = ctx;
 
   /**
-   * POST /api/controller/ack { junction_id, command_id?, result: ACK|NACK|OFFLINE|DELAYED_ACK, delay_ms? }
+   * POST /api/controller/ack { junction_id, command_id?, result: ACK|NACK|OFFLINE|DELAYED_ACK|DIVERGE|UNSAFE, delay_ms? }
+   * DIVERGE / UNSAFE: the controller ACKs but reports different / conflicting signals (fault injection).
    * Without command_id it answers the last command sent to that junction.
    * Immediate replies are applied before responding (the response shows the effect);
    * delayed ones return 202 { status: "scheduled" }. 409 if the controller is OFFLINE.

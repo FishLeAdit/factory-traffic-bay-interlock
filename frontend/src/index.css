@@ -183,3 +183,10 @@ fieldset.group:disabled { opacity: 0.6; }
 .centre__stage { fill: var(--text); font-size: 14px; font-weight: 700; }
 .centre__phase { fill: var(--muted); font-size: 12px; }
 .centre__ack { fill: var(--yellow); font-size: 10px; }
+
+/* ---------- create junction form ---------- */
+.create { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius); }
+.create__row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
+.create__timings { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px 10px; margin: 0; }
+.create__timings legend { font-size: 0.72rem; color: var(--muted); padding: 0 4px; }
+.create__timings input { width: 100%; }

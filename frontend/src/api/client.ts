@@ -1,5 +1,6 @@
 import type {
   CommandResult,
+  CreateJunctionBody,
   HealthView,
   HistoryFilters,
   HistoryPage,
@@ -83,7 +84,7 @@ export const api = {
 
   listJunctions: async () => (await get<{ junctions: JunctionView[] }>('/junctions')).junctions,
   getJunction: async (id: string) => (await get<{ junction: JunctionView }>(`/junctions/${encodeURIComponent(id)}`)).junction,
-  createJunction: async (body: { id: string; name: string }) =>
+  createJunction: async (body: CreateJunctionBody) =>
     (await send<{ junction: JunctionView }>('POST', '/junctions', body)).data.junction,
 
   history: (id: string, f: HistoryFilters) =>
@@ -114,11 +115,12 @@ const FRIENDLY: Record<string, string> = {
   SIGNALS_NOT_CONFIRMED_SAFE:
     'Rejected: the controller has not confirmed all-red yet, so automatic operation cannot resume. Send an ACK for the pending command first.',
   CONTROLLER_OFFLINE: 'The simulated controller is OFFLINE, so it cannot reply. Set the controller mode back to AUTO_ACK or MANUAL.',
+  CANNOT_DIVERGE: 'Nothing to diverge from: the last two commands were both ALL-RED. Wait for a signal change, then try again.',
   UNKNOWN_PHASE: 'That phase does not exist on this junction.',
   INVALID_DURATION: 'The manual duration is out of range.',
   DIRECTION_NOT_SERVED: 'This junction has no approach in that direction.',
   JUNCTION_EXISTS: 'A junction with that id already exists.',
-  INVALID_CONFIG: 'That configuration was rejected (timings below the safety minimums?).',
+  INVALID_CONFIG: 'The server rejected that configuration.',
   JUNCTION_NOT_FOUND: 'That junction no longer exists.',
   CONCURRENT_MODIFICATION: 'The junction changed while your request was processed. Please retry.',
   VALIDATION_ERROR: 'The request was malformed.',
@@ -130,6 +132,9 @@ export function describeError(err: unknown): string {
     if (err.code === 'VALIDATION_ERROR' && Array.isArray(err.details)) {
       const issues = (err.details as { path: string; message: string }[]).map((i) => `${i.path || 'body'}: ${i.message}`);
       return `${base} ${issues.join('; ')}`;
+    }
+    if (err.code === 'INVALID_CONFIG' && Array.isArray(err.details)) {
+      return `${base} ${(err.details as unknown[]).map(String).join('; ')}.`;
     }
     return base;
   }
