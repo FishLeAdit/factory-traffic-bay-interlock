@@ -230,7 +230,7 @@ score(phase) = W_Q × queue_count(phase)
 | Constant | Value | Meaning |
 |---|---|---|
 | `W_Q` (`queue_weight`) | 1 | weight per queued vehicle |
-| priorities | TRUCK 3, FORKLIFT 2, EMPLOYEE_VEHICLE 1 | the brief's order EMERGENCY > TRUCK > FORKLIFT > EMPLOYEE_VEHICLE; EMERGENCY scores 0 here because it triggers preemption instead |
+| priorities | TRUCK 3, FORKLIFT 2, EMPLOYEE_VEHICLE 1 | the brief's order EMERGENCY > TRUCK > FORKLIFT > EMPLOYEE_VEHICLE. EMERGENCY has priority 0 here (it still counts in `queue_count`) because it is served by preemption, and EMERGENCY mode bypasses scoring entirely |
 | `W_T` (`wait_weight_per_s`) | 0.2 | per second the oldest vehicle in the phase has waited |
 | `STARVATION_S` | 60 | wait after which a phase counts as starving |
 | `STARVATION_BONUS` | 1000 | large enough that a starving phase always wins |
@@ -310,6 +310,10 @@ AUTOMATIC. An operator who still wants manual control must request it again.
 
 **Manual expiry:** `duration_s` defaults to 120 and is capped at 300. At `manual_expires_at` the
 junction returns to AUTOMATIC (`MANUAL_EXPIRED`). `RETURN_TO_AUTOMATIC` ends it early.
+
+**`RETURN_TO_AUTOMATIC` in other modes:** a 200 no-op when already AUTOMATIC; rejected with
+409 `EMERGENCY_ACTIVE` during an emergency (the junction leaves EMERGENCY only when the last
+emergency vehicle clears); from DEGRADED or FAIL_SAFE see "Faults" above.
 
 ---
 
@@ -450,6 +454,11 @@ the ACK round trip.
 - **Escalation:** the first NACK, timeout or divergence → DEGRADED; another fault while DEGRADED
   (for example, the fail-safe ALL_RED itself not confirmed) → FAIL_SAFE. OFFLINE, an unsafe
   report or a blocked invariant → FAIL_SAFE directly.
+- **Fail-safe retries are not audited one by one.** Entering DEGRADED or FAIL_SAFE is audited,
+  and so is the first ALL_RED command. After that, the ALL_RED re-sent every 3 s while the
+  controller stays silent (and those retries' timeouts in FAIL_SAFE) writes no audit rows;
+  otherwise a long outage would add one row every 3 s. The confirming ACK is audited again
+  (`SIGNAL_CONFIRMED`). Tombstone pruning is also unaudited housekeeping.
 - **Tombstones for cleared vehicles are kept for 10 minutes.** A very late duplicate ARRIVED after
   that (with a new `event_id`) would be accepted. A second ARRIVED for a vehicle still queued is
   always ignored.
