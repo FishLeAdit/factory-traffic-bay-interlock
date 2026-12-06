@@ -40,10 +40,6 @@ export function clearance(
   });
 }
 
-export function oldestIn(junction: JunctionView, direction: Direction) {
-  return junction.queues[direction].vehicles[0];
-}
-
 /** The phase that serves `direction`, falling back to the first phase. */
 export function phaseFor(junction: JunctionView, direction: Direction): string {
   return junction.config.phases.find((p) => p.directions.includes(direction))?.id ?? junction.config.phases[0]?.id ?? 'NS';

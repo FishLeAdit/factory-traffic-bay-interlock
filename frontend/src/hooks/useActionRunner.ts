@@ -22,7 +22,7 @@ export interface Job {
 }
 
 let rowId = 1;
-const MAX_ROWS = 8;
+const MAX_ROWS = 3;
 
 /** Summarises a successful response. Reads status/code/message defensively: bodies differ per endpoint. */
 export function row(label: string, res: HttpResult<unknown>): ResultRow {

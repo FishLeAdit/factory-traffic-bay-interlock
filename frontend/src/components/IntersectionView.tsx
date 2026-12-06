@@ -1,5 +1,4 @@
 import { DIRECTIONS, type ActualSignal, type Direction, type JunctionView, type VehicleType } from '../api/types';
-import { ModePill } from './ui';
 
 type Lamp = ActualSignal;
 
@@ -133,12 +132,9 @@ export function IntersectionView({ junction }: { junction: JunctionView }) {
           </text>
         ) : null}
       </svg>
-      <div className="intersection__foot">
-        <ModePill mode={junction.mode} />
-        <span className="legend">
-          WANT = signal the engine ordered · ACTUAL = signal the controller confirmed · queue letters: T truck, F forklift, V employee vehicle, ! emergency
-        </span>
-      </div>
+      <p className="legend">
+        <strong>WANT</strong> ordered · <strong>ACTUAL</strong> confirmed by the controller · T truck · F forklift · V employee · ! emergency
+      </p>
     </div>
   );
 }

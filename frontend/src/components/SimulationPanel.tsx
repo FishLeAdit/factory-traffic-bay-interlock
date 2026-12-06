@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { api } from '../api/client';
 import {
   DIRECTIONS,
@@ -7,133 +7,72 @@ import {
   type JunctionView,
   type SimControllerMode,
   type SimResponse,
-  type TelemetryEventBody,
   type VehicleType,
 } from '../api/types';
 import { row, useActionRunner } from '../hooks/useActionRunner';
-import { arrival, clearance, makeEvent, newCommandId, newVehicleId, oldestIn } from '../lib/events';
+import { arrival, clearance, newCommandId } from '../lib/events';
 import { ResultList } from './ResultList';
 
+const OPERATOR_ID = 'operator-1';
+const DELAYED_ACK_MS = 5000;
 const SIM_MODES: SimControllerMode[] = ['AUTO_ACK', 'MANUAL', 'OFFLINE'];
+const TYPE_LABEL: Record<VehicleType, string> = {
+  TRUCK: 'Truck',
+  FORKLIFT: 'Forklift',
+  EMPLOYEE_VEHICLE: 'Employee vehicle',
+  EMERGENCY: 'Emergency vehicle',
+};
 const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
+/**
+ * Operator Control & Simulation (brief §4.2): vehicle arrivals/clearances (incl. emergency),
+ * manual overrides, controller replies. Every button maps to a brief line; nothing else is here.
+ * The panel's buttons are disabled while one of its requests is in flight.
+ */
 export function SimulationPanel({ junction }: { junction: JunctionView }) {
   const { run, busy, rows } = useActionRunner();
   const [vehicleType, setVehicleType] = useState<VehicleType>('TRUCK');
-  const [operatorId, setOperatorId] = useState('operator-1');
-  const [durationS, setDurationS] = useState('');
-  const [delayMs, setDelayMs] = useState('5000');
-  const lastEvent = useRef<TelemetryEventBody | null>(null);
-  const [hasLast, setHasLast] = useState(false);
 
   const id = junction.id;
+  // Brief §4.4: disabled button states during transitions.
   const transition = junction.stage !== 'GREEN' || junction.pending_command !== null;
   const controllerOffline = junction.controller_sim.mode === 'OFFLINE';
-  const nothingToAck = junction.pending_command === null;
-  const canReturn = junction.mode !== 'AUTOMATIC';
+  const noPending = junction.pending_command === null;
 
-  const send = (label: string, event: TelemetryEventBody) =>
-    run({
-      label,
-      run: async () => {
-        lastEvent.current = event;
-        setHasLast(true);
-        return [row(label, await api.sendTelemetry(event))];
-      },
-    });
+  const oldestOfType = (d: Direction) => junction.queues[d].vehicles.find((v) => v.vehicle_type === vehicleType);
 
-  const clearOldest = (d: Direction) => {
-    const v = oldestIn(junction, d);
-    if (!v) return;
-    send(`${v.vehicle_type} clears ${d}`, clearance(id, v, d));
+  const sendJob = (label: string, send: () => ReturnType<typeof api.sendTelemetry> | ReturnType<typeof api.sendCommand> | ReturnType<typeof api.controllerReply>) =>
+    run({ label, run: async () => [row(label, await send())] });
+
+  const arrive = (d: Direction) => sendJob(`${TYPE_LABEL[vehicleType]} arrives ${d}`, () => api.sendTelemetry(arrival(id, d, vehicleType)));
+
+  const clear = (d: Direction) => {
+    const v = oldestOfType(d);
+    if (v) sendJob(`${TYPE_LABEL[v.vehicle_type]} clears ${d}`, () => api.sendTelemetry(clearance(id, v, d)));
   };
 
-  const clearEmergency = () => {
-    const first = junction.emergency_queue[0];
-    const v = first ? junction.queues[first.direction].vehicles.find((x) => x.vehicle_id === first.vehicle_id) : undefined;
-    if (first && v) send(`EMERGENCY clears ${first.direction}`, clearance(id, v, first.direction));
-  };
-
-  const clearAll = () =>
-    run({
-      label: 'Clear all queues',
-      run: async () => {
-        const jobs = DIRECTIONS.flatMap((d) => junction.queues[d].vehicles.map((v) => ({ d, v })));
-        const results = await Promise.all(jobs.map(({ d, v }) => api.sendTelemetry(clearance(id, v, d))));
-        return [row(`Cleared ${results.length} queued vehicle(s)`, { status: 200, data: { status: 'accepted' } })];
-      },
-    });
-
-  /** Demo step 6: the same event_id twice -> second answer is "duplicate". */
-  const resendLast = () => {
-    const ev = lastEvent.current;
-    if (!ev) return;
-    run({ label: 'Resend last event (same event_id)', run: async () => [row('Resend last event (same event_id)', await api.sendTelemetry(ev))] });
-  };
-
-  /** Demo step 6: CLEARED arrives before its ARRIVED. The queue must never go negative. */
-  const clearBeforeArrive = () => {
-    const direction: Direction = 'NORTH';
-    const vehicle_id = newVehicleId('TRUCK');
-    const base = { direction, vehicle_id, vehicle_type: 'TRUCK' as const };
-    run({
-      label: 'CLEARED before ARRIVED',
-      run: async () => {
-        const cleared = await api.sendTelemetry(makeEvent(id, { ...base, event_type: 'VEHICLE_CLEARED', sequence_no: 2 }));
-        const arrived = await api.sendTelemetry(makeEvent(id, { ...base, event_type: 'VEHICLE_ARRIVED', sequence_no: 1 }));
-        return [row('CLEARED (seq 2) first', cleared), row('then late ARRIVED (seq 1)', arrived)];
-      },
-    });
-  };
-
-  const manualGreen = (phase: string) => {
-    const duration = Number(durationS);
-    run({
-      label: `Manual green ${phase}`,
-      run: async () => [
-        row(
-          `Manual green ${phase}`,
-          await api.sendCommand(id, {
-            type: 'MANUAL_GREEN_REQUEST',
-            command_id: newCommandId(),
-            phase,
-            operator_id: operatorId.trim() || 'operator-1',
-            ...(durationS !== '' && Number.isFinite(duration) ? { duration_s: duration } : {}),
-          }),
-        ),
-      ],
-    });
-  };
+  const manualGreen = (phase: string) =>
+    sendJob(`Manual green ${phase}`, () =>
+      api.sendCommand(id, { type: 'MANUAL_GREEN_REQUEST', command_id: newCommandId(), phase, operator_id: OPERATOR_ID }),
+    );
 
   const returnToAutomatic = () =>
-    run({
-      label: 'Return to automatic',
-      run: async () => [
-        row(
-          'Return to automatic',
-          await api.sendCommand(id, { type: 'RETURN_TO_AUTOMATIC', command_id: newCommandId(), operator_id: operatorId.trim() || 'operator-1' }),
-        ),
-      ],
-    });
+    sendJob('Return to automatic', () =>
+      api.sendCommand(id, { type: 'RETURN_TO_AUTOMATIC', command_id: newCommandId(), operator_id: OPERATOR_ID }),
+    );
 
-  const reply = (result: SimResponse) => {
-    const delay = Number(delayMs);
-    const label = result === 'DELAYED_ACK' ? `Controller DELAYED_ACK ${delay} ms` : `Controller ${result}`;
-    run({
-      label,
-      run: async () => [
-        row(label, await api.controllerReply({ junction_id: id, result, ...(result === 'DELAYED_ACK' ? { delay_ms: delay } : {}) })),
-      ],
-    });
-  };
+  const reply = (result: SimResponse, label: string) =>
+    sendJob(label, () =>
+      api.controllerReply({ junction_id: id, result, ...(result === 'DELAYED_ACK' ? { delay_ms: DELAYED_ACK_MS } : {}) }),
+    );
 
   const setControllerMode = (mode: SimControllerMode) =>
-    run({
-      label: `Controller mode ${mode}`,
-      run: async () => [row(`Controller mode ${mode}`, await api.controllerMode({ junction_id: id, mode }))],
-    });
+    run({ label: `Controller mode ${mode}`, run: async () => [row(`Controller mode ${mode}`, await api.controllerMode({ junction_id: id, mode }))] });
 
-  const phases = junction.config.phases;
+  const manualTitle = transition
+    ? 'Disabled during a transition (yellow, all-red, or waiting for the controller ACK)'
+    : undefined;
+  const replyTitle = controllerOffline ? 'The controller is OFFLINE and cannot reply' : noPending ? 'Nothing is waiting for a controller reply' : undefined;
 
   return (
     <div className="sim">
@@ -142,9 +81,9 @@ export function SimulationPanel({ junction }: { junction: JunctionView }) {
         <label className="field">
           <span>Vehicle type</span>
           <select value={vehicleType} onChange={(e) => setVehicleType(e.target.value as VehicleType)}>
-            {VEHICLE_TYPES.filter((t) => t !== 'EMERGENCY').map((t) => (
+            {VEHICLE_TYPES.map((t) => (
               <option key={t} value={t}>
-                {t}
+                {TYPE_LABEL[t]}
               </option>
             ))}
           </select>
@@ -153,11 +92,17 @@ export function SimulationPanel({ junction }: { junction: JunctionView }) {
           {DIRECTIONS.map((d) => (
             <div key={d} className="dir-row">
               <span className="dir-row__name">{sentenceCase(d)}</span>
-              <button type="button" onClick={() => send(`${vehicleType} arrives ${d}`, arrival(id, d, vehicleType))}>
+              <button type="button" className={vehicleType === 'EMERGENCY' ? 'btn-danger' : ''} onClick={() => arrive(d)}>
                 Arrive
               </button>
-              <button type="button" className="btn-quiet" disabled={!oldestIn(junction, d)} onClick={() => clearOldest(d)}>
-                Clear oldest
+              <button
+                type="button"
+                className="btn-quiet"
+                disabled={!oldestOfType(d)}
+                title={oldestOfType(d) ? undefined : `No ${TYPE_LABEL[vehicleType].toLowerCase()} queued at ${d}`}
+                onClick={() => clear(d)}
+              >
+                Clear
               </button>
             </div>
           ))}
@@ -165,46 +110,17 @@ export function SimulationPanel({ junction }: { junction: JunctionView }) {
       </fieldset>
 
       <fieldset className="group" disabled={busy}>
-        <legend>Emergency</legend>
+        <legend>Operator ({OPERATOR_ID})</legend>
         <div className="btn-row">
-          {DIRECTIONS.map((d) => (
-            <button key={d} type="button" className="btn-danger" onClick={() => send(`EMERGENCY arrives ${d}`, arrival(id, d, 'EMERGENCY'))}>
-              Emergency {sentenceCase(d)}
-            </button>
-          ))}
-        </div>
-        <div className="btn-row">
-          <button type="button" className="btn-quiet" disabled={junction.emergency_queue.length === 0} onClick={clearEmergency}>
-            Clear first emergency
-          </button>
-        </div>
-      </fieldset>
-
-      <fieldset className="group" disabled={busy}>
-        <legend>Operator commands</legend>
-        <div className="field-row">
-          <label className="field">
-            <span>Operator id</span>
-            <input value={operatorId} onChange={(e) => setOperatorId(e.target.value)} maxLength={64} />
-          </label>
-          <label className="field">
-            <span>Duration (s)</span>
-            <input value={durationS} onChange={(e) => setDurationS(e.target.value)} inputMode="numeric" placeholder="default 120, max 300" />
-          </label>
-        </div>
-        <div className="btn-row">
-          {phases.map((p) => (
-            <button key={p.id} type="button" onClick={() => manualGreen(p.id)} title={`Request green for ${p.directions.join(' + ')}`}>
+          {junction.config.phases.map((p) => (
+            <button key={p.id} type="button" disabled={transition} title={manualTitle ?? `Green for ${p.directions.join(' + ')}, 120 s`} onClick={() => manualGreen(p.id)}>
               Manual green {p.id}
             </button>
           ))}
-          <button type="button" className="btn-quiet" disabled={!canReturn} onClick={returnToAutomatic}>
+          <button type="button" className="btn-quiet" disabled={junction.mode === 'AUTOMATIC'} onClick={returnToAutomatic}>
             Return to automatic
           </button>
         </div>
-        {transition ? (
-          <p className="hint">Transition in progress: a new manual request will be rejected with 409 until the junction settles.</p>
-        ) : null}
       </fieldset>
 
       <fieldset className="group" disabled={busy}>
@@ -222,52 +138,36 @@ export function SimulationPanel({ junction }: { junction: JunctionView }) {
             </button>
           ))}
         </div>
-        <div className="btn-row">
-          <button type="button" className="btn-ok" disabled={nothingToAck || controllerOffline} onClick={() => reply('ACK')}>
+        <div className="btn-row" title={replyTitle}>
+          <button type="button" className="btn-ok" disabled={noPending || controllerOffline} onClick={() => reply('ACK', 'Controller ACK')}>
             ACK
           </button>
-          <button type="button" className="btn-danger" disabled={nothingToAck || controllerOffline} onClick={() => reply('NACK')}>
+          <button type="button" className="btn-danger" disabled={noPending || controllerOffline} onClick={() => reply('NACK', 'Controller NACK')}>
             NACK
           </button>
-          <button type="button" className="btn-danger" disabled={controllerOffline} onClick={() => reply('OFFLINE')}>
-            Report OFFLINE
+          <button type="button" className="btn-danger" disabled={controllerOffline} onClick={() => reply('OFFLINE', 'Controller OFFLINE')}>
+            OFFLINE
           </button>
-        </div>
-        <div className="btn-row">
-          <button type="button" disabled={nothingToAck || controllerOffline} onClick={() => reply('DELAYED_ACK')}>
-            Delayed ACK
+          <button type="button" disabled={noPending || controllerOffline} onClick={() => reply('DELAYED_ACK', `Controller ACK after ${DELAYED_ACK_MS / 1000} s`)}>
+            Delayed ACK 5 s
           </button>
-          <label className="field field--inline">
-            <span>after (ms)</span>
-            <input value={delayMs} onChange={(e) => setDelayMs(e.target.value)} inputMode="numeric" />
-          </label>
+          <button type="button" className="btn-danger" disabled={noPending || controllerOffline} onClick={() => reply('DIVERGE', 'Controller DIVERGE')}>
+            Diverge
+          </button>
         </div>
         <p className="hint">
           {controllerOffline
-            ? 'Controller is OFFLINE: it cannot reply. Switch the mode back to continue.'
-            : nothingToAck
-              ? 'Nothing is awaiting a controller reply right now.'
-              : 'Delays above the ack timeout (3000 ms) end in DEGRADED. Use mode MANUAL to hold replies.'}
+            ? 'OFFLINE: the controller cannot reply. Switch to AUTO ACK or MANUAL to continue.'
+            : junction.controller_sim.mode === 'AUTO_ACK'
+              ? 'AUTO ACK confirms every command after 0.3 s. Choose MANUAL to answer commands yourself.'
+              : noPending
+                ? 'MANUAL: waiting for the next command to answer.'
+                : 'MANUAL: answer the pending command. No reply within 3 s means DEGRADED. Diverge = ACK with different lamps.'}
         </p>
       </fieldset>
 
-      <fieldset className="group" disabled={busy}>
-        <legend>Edge cases</legend>
-        <div className="btn-row">
-          <button type="button" disabled={!hasLast} onClick={resendLast}>
-            Resend last event (duplicate)
-          </button>
-          <button type="button" onClick={clearBeforeArrive}>
-            CLEARED before ARRIVED
-          </button>
-          <button type="button" className="btn-quiet" disabled={junction.queue_total === 0} onClick={clearAll}>
-            Clear all queues
-          </button>
-        </div>
-      </fieldset>
-
-      <div className="group">
-        <h3 className="subhead">Responses {busy ? <span className="muted small">sending…</span> : null}</h3>
+      <div className="group group--plain">
+        <h3 className="subhead">Last responses {busy ? <span className="muted small">sending…</span> : null}</h3>
         <ResultList rows={rows} />
       </div>
     </div>

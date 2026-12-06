@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, api } from './api/client';
 import { AuditLog } from './components/AuditLog';
+import { DetailsPanel } from './components/DetailsPanel';
 import { ErrorBanner } from './components/ErrorBanner';
 import { IntersectionView } from './components/IntersectionView';
 import { CreateJunctionForm, JunctionSelector } from './components/JunctionSelector';
 import { SimulationPanel } from './components/SimulationPanel';
-import { StatusPanel } from './components/StatusPanel';
+import { StatusStrip } from './components/StatusStrip';
 import { StressTestButton } from './components/StressTestButton';
 import { Panel, PanelSkeleton, Skeleton } from './components/ui';
 import { useJunctionStream } from './hooks/useJunctionStream';
@@ -27,7 +28,9 @@ export default function App() {
   const junction = stream.junction;
 
   const backendDown =
-    health.isError || (stream.error instanceof ApiError && stream.error.isNetwork) || (list.isError && list.error instanceof ApiError && list.error.isNetwork);
+    health.isError ||
+    (stream.error instanceof ApiError && stream.error.isNetwork) ||
+    (list.isError && list.error instanceof ApiError && list.error.isNetwork);
   const waiting = activeId === null ? list.isPending : stream.isPending;
 
   return (
@@ -41,7 +44,7 @@ export default function App() {
           <span className={`dot ${health.isError ? 'dot--offline' : health.isPending ? 'dot--unknown' : 'dot--online'}`} />
           {health.isError ? 'API offline' : health.isPending ? 'Checking API…' : 'API online'}
           <span className={`dot ${stream.offline ? 'dot--offline' : 'dot--online'}`} />
-          {stream.offline ? 'polling' : 'live (SSE)'}
+          {stream.offline ? 'polling' : 'live'}
         </div>
       </header>
 
@@ -53,39 +56,36 @@ export default function App() {
       </div>
 
       {!junction ? (
-        <div className="grid">
-          <Panel title={waiting ? 'Loading junction…' : 'No junction'} className="panel--wide">
-            {waiting ? (
-              <>
-                <Skeleton height={260} />
-                <PanelSkeleton rows={6} />
-              </>
-            ) : (
-              <p className="muted">{backendDown ? 'Waiting for the backend…' : 'Select or create a junction to begin.'}</p>
-            )}
-          </Panel>
-        </div>
+        <Panel title={waiting ? 'Loading junction…' : 'No junction'}>
+          {waiting ? (
+            <>
+              <Skeleton height={260} />
+              <PanelSkeleton rows={6} />
+            </>
+          ) : (
+            <p className="muted">{backendDown ? 'Waiting for the backend…' : 'Select or create a junction to begin.'}</p>
+          )}
+        </Panel>
       ) : (
         <>
           <div className="grid">
+            <Panel title={`${junction.name} (${junction.id})`} className="panel--intersection">
+              <StatusStrip junction={junction} now={now} />
+              <IntersectionView junction={junction} />
+            </Panel>
             <div className="col">
-              <Panel title={`${junction.name} (${junction.id})`}>
-                <IntersectionView junction={junction} />
+              <Panel title="Details">
+                <DetailsPanel junction={junction} now={now} />
               </Panel>
-              <Panel title="Status">
-                <StatusPanel junction={junction} now={now} />
-              </Panel>
-              <Panel title="Stress test">
-                <StressTestButton key={junction.id} junction={junction} />
-              </Panel>
-            </div>
-            <div className="col">
               <Panel title="Simulation">
                 <SimulationPanel key={junction.id} junction={junction} />
               </Panel>
+              <Panel title="Concurrent stress test">
+                <StressTestButton key={junction.id} junction={junction} />
+              </Panel>
             </div>
           </div>
-          <Panel title="Audit log (append-only)" className="panel--wide">
+          <Panel title="Audit log (append-only)">
             <AuditLog key={junction.id} junctionId={junction.id} offline={stream.offline} />
           </Panel>
         </>
