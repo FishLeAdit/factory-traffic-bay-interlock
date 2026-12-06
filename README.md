@@ -417,6 +417,11 @@ the ACK round trip.
 - **`sequence_no` scope is unspecified.** We scope it **per vehicle**: an event is out of order if
   its number is not higher than the last one applied for that vehicle.
 - **ACK timeout is unspecified.** We use 3000 ms, configurable per junction.
+- **Divergence cannot be simulated with the brief's reply set.** `POST /api/controller/ack` lists
+  ACK, NACK, OFFLINE and delayed ACK, but invariant 4 also requires handling a controller whose
+  actual state *diverges* from the command. We added two fault-injection replies: `DIVERGE` (the
+  controller ACKs but reports different, safe signals → DEGRADED) and `UNSAFE` (it reports
+  conflicting greens → FAIL_SAFE). `DIVERGE` is also a button in the Operator Console.
 
 ### Interpretations
 
