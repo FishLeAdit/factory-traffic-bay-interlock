@@ -8,7 +8,10 @@ export const HEARTBEAT_MS = 15_000;
  * Server-Sent Events for one junction:
  *   event: snapshot   full JunctionView, on connect and after every committed change
  *   event: audit      the audit rows that change wrote (array)
- *   : heartbeat       comment line every 15 s so proxies don't close an idle stream
+ *   event: heartbeat  { ts } every 15 s. A real event, not an SSE comment, because browsers never
+ *                     hand comments to the page: the console uses it to notice a stream that has
+ *                     silently stalled (no snapshot or heartbeat for 40 s -> reconnect). It also
+ *                     keeps proxies from closing an idle stream.
  * The client falls back to polling GET /api/junctions/:id if the stream drops.
  */
 export function streamJunction(req: Request, res: Response, actor: JunctionActor, present: () => JunctionView): void {
@@ -31,7 +34,7 @@ export function streamJunction(req: Request, res: Response, actor: JunctionActor
     send('snapshot', present());
     if (audits.length > 0) send('audit', audits.map(presentAudit));
   });
-  const heartbeat = setInterval(() => res.write(`: heartbeat ${new Date().toISOString()}\n\n`), HEARTBEAT_MS);
+  const heartbeat = setInterval(() => send('heartbeat', { ts: new Date().toISOString() }), HEARTBEAT_MS);
   heartbeat.unref?.();
 
   req.on('close', () => {
