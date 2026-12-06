@@ -18,3 +18,7 @@ backend/data/*.db-*
 
 # TypeScript incremental build cache
 *.tsbuildinfo
+
+# Local planning / AI instruction files (kept on disk, not submitted)
+CLAUDE.md
+to-do.md

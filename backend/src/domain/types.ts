@@ -191,6 +191,10 @@ export const AUDIT_EVENT_TYPES = [
   'TELEMETRY_ALREADY_QUEUED_IGNORED',
   'TELEMETRY_CLEAR_WITHOUT_ARRIVAL',
   'TELEMETRY_REJECTED',
+  /** Written by the app layer: event_id already processed (strict dedup lives with the DB). */
+  'TELEMETRY_DUPLICATE_IGNORED',
+  /** Written by the app layer: operator command_id already processed; original result returned. */
+  'COMMAND_DUPLICATE_IGNORED',
   'EMERGENCY_PREEMPTION_STARTED',
   'EMERGENCY_QUEUED',
   'EMERGENCY_RETARGETED',
