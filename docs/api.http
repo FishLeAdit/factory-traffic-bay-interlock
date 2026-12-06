@@ -1,0 +1,408 @@
+### Factory Traffic & Bay Interlock: API collection
+### VS Code "REST Client" extension (humao.rest-client): click "Send Request" above each block.
+### Start the backend first: `npm run dev` (API on :3001).
+###
+### IDs carry a {{run}} suffix so the duplicate / out-of-order cases are reproducible.
+### To replay everything on the same DB, bump `run`. (Or reset: stop the server, delete backend/data/interlock.db*.)
+###
+### Status codes:  202 accepted (signals change asynchronously) | 200 duplicate / no-op
+###                400 validation | 404 unknown junction | 409 conflicts with current state
+### Errors:        { "error": { "code", "message", "details"? } }
+
+@base = http://localhost:3001/api
+@j = junction-a
+@run = 1
+
+
+############################################################################
+# Health & junctions
+############################################################################
+
+### Health (lists every junction's mode + stage)
+GET {{base}}/health
+
+### List junctions (full snapshots)
+GET {{base}}/junctions
+
+### One junction: mode, stage, desired vs actual signals, queues, pending command, controller status, scores
+GET {{base}}/junctions/{{j}}
+
+### Create Junction B (default NS/EW phases + default timings) -> 201
+POST {{base}}/junctions
+Content-Type: application/json
+
+{ "id": "junction-b", "name": "Junction B" }
+
+### Create again with the same id -> 409 JUNCTION_EXISTS
+POST {{base}}/junctions
+Content-Type: application/json
+
+{ "id": "junction-b", "name": "Junction B again" }
+
+### Create with an UNSAFE yellow (3 s < 5 s floor) -> 400 INVALID_CONFIG
+POST {{base}}/junctions
+Content-Type: application/json
+
+{ "id": "junction-unsafe", "name": "Unsafe", "timings": { "yellow_ms": 3000 } }
+
+### Create with custom phases/timings (longer greens, a T-junction with no WEST approach) -> 201
+POST {{base}}/junctions
+Content-Type: application/json
+
+{
+  "id": "junction-t{{run}}",
+  "name": "T-junction",
+  "phases": [
+    { "id": "NS", "directions": ["NORTH", "SOUTH"] },
+    { "id": "E", "directions": ["EAST"] }
+  ],
+  "timings": { "min_green_ms": 15000, "max_green_ms": 90000 }
+}
+
+### Unknown junction -> 404 JUNCTION_NOT_FOUND
+GET {{base}}/junctions/junction-zzz
+
+
+############################################################################
+# Telemetry
+############################################################################
+
+### Truck arrives NORTH -> 202 accepted
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{
+  "event_id": "evt-truck-n-{{run}}",
+  "junction_id": "{{j}}",
+  "direction": "NORTH",
+  "event_type": "VEHICLE_ARRIVED",
+  "vehicle_id": "truck-n-{{run}}",
+  "vehicle_type": "TRUCK",
+  "sequence_no": 1,
+  "timestamp": "{{$datetime iso8601}}"
+}
+
+### SAME event_id again (payload changed on purpose) -> 200 { status: "duplicate" }, no state change
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{
+  "event_id": "evt-truck-n-{{run}}",
+  "junction_id": "{{j}}",
+  "direction": "EAST",
+  "event_type": "VEHICLE_ARRIVED",
+  "vehicle_id": "someone-else",
+  "vehicle_type": "EMERGENCY",
+  "sequence_no": 9,
+  "timestamp": "{{$datetime iso8601}}"
+}
+
+### Forklift arrives EAST -> 202. NS stays GREEN: its truck scores 1+3=4 vs the forklift's 1+2=3, and EW must
+### beat NS by x1.2. EW gets served when NS empties (next-but-one request), when wait time tips the score, or at max_green (60 s).
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{
+  "event_id": "evt-fork-e-{{run}}",
+  "junction_id": "{{j}}",
+  "direction": "EAST",
+  "event_type": "VEHICLE_ARRIVED",
+  "vehicle_id": "fork-e-{{run}}",
+  "vehicle_type": "FORKLIFT",
+  "sequence_no": 1,
+  "timestamp": "{{$datetime iso8601}}"
+}
+
+### Batch (array): one result per event, in order -> 200 { results: [...] }
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+[
+  { "event_id": "evt-b1-{{run}}", "junction_id": "{{j}}", "direction": "SOUTH", "event_type": "VEHICLE_ARRIVED",
+    "vehicle_id": "emp-s-{{run}}", "vehicle_type": "EMPLOYEE_VEHICLE", "sequence_no": 1, "timestamp": "{{$datetime iso8601}}" },
+  { "event_id": "evt-b2-{{run}}", "junction_id": "{{j}}", "direction": "WEST", "event_type": "VEHICLE_ARRIVED",
+    "vehicle_id": "fork-w-{{run}}", "vehicle_type": "FORKLIFT", "sequence_no": 1, "timestamp": "{{$datetime iso8601}}" },
+  { "event_id": "evt-b1-{{run}}", "junction_id": "{{j}}", "direction": "SOUTH", "event_type": "VEHICLE_ARRIVED",
+    "vehicle_id": "emp-s-{{run}}", "vehicle_type": "EMPLOYEE_VEHICLE", "sequence_no": 1, "timestamp": "{{$datetime iso8601}}" }
+]
+
+### Vehicle leaves: the truck clears NORTH (seq 2) -> 202. NS queue is now empty and EW isn't, so once min_green (10 s)
+### has passed the scheduler switches: NS YELLOW (5 s) -> ALL_RED (2 s) -> EW GREEN. Check the history requests below.
+### (Skip the batch request above if you want this to be the only waiting traffic: it adds a SOUTH vehicle to NS.)
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{
+  "event_id": "evt-truck-n-clear-{{run}}",
+  "junction_id": "{{j}}",
+  "direction": "NORTH",
+  "event_type": "VEHICLE_CLEARED",
+  "vehicle_id": "truck-n-{{run}}",
+  "vehicle_type": "TRUCK",
+  "sequence_no": 2,
+  "timestamp": "{{$datetime iso8601}}"
+}
+
+### OUT-OF-ORDER 1/2: CLEARED (seq 2) arrives BEFORE its ARRIVED -> 200 ignored CLEAR_WITHOUT_ARRIVAL (queue stays >= 0, tombstone kept)
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{
+  "event_id": "evt-late-clear-{{run}}",
+  "junction_id": "{{j}}",
+  "direction": "WEST",
+  "event_type": "VEHICLE_CLEARED",
+  "vehicle_id": "late-{{run}}",
+  "vehicle_type": "FORKLIFT",
+  "sequence_no": 2,
+  "timestamp": "{{$datetime iso8601}}"
+}
+
+### OUT-OF-ORDER 2/2: the late ARRIVED (seq 1) -> 200 ignored OUT_OF_ORDER (vehicle is NOT queued)
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{
+  "event_id": "evt-late-arrive-{{run}}",
+  "junction_id": "{{j}}",
+  "direction": "WEST",
+  "event_type": "VEHICLE_ARRIVED",
+  "vehicle_id": "late-{{run}}",
+  "vehicle_type": "FORKLIFT",
+  "sequence_no": 1,
+  "timestamp": "{{$datetime iso8601}}"
+}
+
+### MALFORMED: bad sequence_no, unknown vehicle_type, bad timestamp, missing vehicle_id -> 400 VALIDATION_ERROR with per-field details
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{
+  "event_id": "evt-bad-{{run}}",
+  "junction_id": "{{j}}",
+  "direction": "NORTH",
+  "event_type": "VEHICLE_ARRIVED",
+  "vehicle_type": "BICYCLE",
+  "sequence_no": -1,
+  "timestamp": "yesterday"
+}
+
+### MALFORMED: not JSON at all -> 400 INVALID_JSON
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{ "event_id": "oops",
+
+### Unknown junction -> 404 (nothing in the request is applied)
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{
+  "event_id": "evt-nowhere-{{run}}",
+  "junction_id": "junction-zzz",
+  "direction": "NORTH",
+  "event_type": "VEHICLE_ARRIVED",
+  "vehicle_id": "x",
+  "vehicle_type": "TRUCK",
+  "sequence_no": 1,
+  "timestamp": "{{$datetime iso8601}}"
+}
+
+
+############################################################################
+# Emergency preemption
+############################################################################
+
+### EMERGENCY arrives EAST -> mode EMERGENCY; if NS is green: YELLOW 5 s -> ALL_RED 2 s -> EW GREEN (min_green ignored)
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{
+  "event_id": "evt-amb-{{run}}",
+  "junction_id": "{{j}}",
+  "direction": "EAST",
+  "event_type": "VEHICLE_ARRIVED",
+  "vehicle_id": "amb-{{run}}",
+  "vehicle_type": "EMERGENCY",
+  "sequence_no": 1,
+  "timestamp": "{{$datetime iso8601}}"
+}
+
+### While EMERGENCY: a manual request -> 409 EMERGENCY_ACTIVE
+POST {{base}}/junctions/{{j}}/commands
+Content-Type: application/json
+
+{ "type": "MANUAL_GREEN_REQUEST", "phase": "NS", "operator_id": "alice" }
+
+### Emergency vehicle clears -> back to AUTOMATIC
+POST {{base}}/telemetry/events
+Content-Type: application/json
+
+{
+  "event_id": "evt-amb-clear-{{run}}",
+  "junction_id": "{{j}}",
+  "direction": "EAST",
+  "event_type": "VEHICLE_CLEARED",
+  "vehicle_id": "amb-{{run}}",
+  "vehicle_type": "EMERGENCY",
+  "sequence_no": 2,
+  "timestamp": "{{$datetime iso8601}}"
+}
+
+
+############################################################################
+# Operator commands (intents only; nothing accepts a signal colour)
+############################################################################
+
+### Manual green EW for 60 s -> 202 (mode MANUAL; clearance sequence still applies)
+POST {{base}}/junctions/{{j}}/commands
+Content-Type: application/json
+
+{ "type": "MANUAL_GREEN_REQUEST", "command_id": "cmd-manual-{{run}}", "phase": "EW", "operator_id": "alice", "duration_s": 60 }
+
+### Same command_id again -> same result, duplicate: true, not re-applied
+POST {{base}}/junctions/{{j}}/commands
+Content-Type: application/json
+
+{ "type": "MANUAL_GREEN_REQUEST", "command_id": "cmd-manual-{{run}}", "phase": "EW", "operator_id": "alice", "duration_s": 60 }
+
+### A second operator's request WHILE signals are changing -> 409 TRANSITION_IN_PROGRESS
+### (send within ~7 s of a switch starting; once stable on GREEN, last writer wins instead)
+POST {{base}}/junctions/{{j}}/commands
+Content-Type: application/json
+
+{ "type": "MANUAL_GREEN_REQUEST", "phase": "NS", "operator_id": "bob" }
+
+### Return to automatic -> 202 (200 ALREADY_AUTOMATIC if it already is)
+POST {{base}}/junctions/{{j}}/commands
+Content-Type: application/json
+
+{ "type": "RETURN_TO_AUTOMATIC", "operator_id": "alice" }
+
+### Unknown phase -> 400 UNKNOWN_PHASE
+POST {{base}}/junctions/{{j}}/commands
+Content-Type: application/json
+
+{ "type": "MANUAL_GREEN_REQUEST", "phase": "XY", "operator_id": "alice" }
+
+### Duration above the 300 s cap -> 400 INVALID_DURATION
+POST {{base}}/junctions/{{j}}/commands
+Content-Type: application/json
+
+{ "type": "MANUAL_GREEN_REQUEST", "phase": "EW", "operator_id": "alice", "duration_s": 900 }
+
+### Trying to write a raw signal state -> 400 (no such command exists)
+POST {{base}}/junctions/{{j}}/commands
+Content-Type: application/json
+
+{ "type": "SET_SIGNAL", "direction": "NORTH", "signal": "GREEN" }
+
+
+############################################################################
+# History (append-only audit log)
+############################################################################
+
+### Latest 50 entries (newest first)
+GET {{base}}/junctions/{{j}}/history?limit=50
+
+### The full NS -> EW switch, oldest first: SIGNAL_COMMAND_SENT rows read
+### ALL_RED, NS GREEN, NS YELLOW, ALL_RED, EW GREEN
+GET {{base}}/junctions/{{j}}/history?event_type=SIGNAL_COMMAND_SENT&order=asc
+
+### Why it switched (scores, reason)
+GET {{base}}/junctions/{{j}}/history?event_type=PHASE_SWITCH_DECIDED
+
+### Filter by direction
+GET {{base}}/junctions/{{j}}/history?direction=EAST
+
+### Filter by mode the entry was written in
+GET {{base}}/junctions/{{j}}/history?mode=EMERGENCY
+
+### Time window (ISO-8601, inclusive)
+GET {{base}}/junctions/{{j}}/history?from=2026-01-01T00:00:00Z&to=2030-01-01T00:00:00Z&limit=20
+
+### Next page: pass next_cursor from the previous response
+GET {{base}}/junctions/{{j}}/history?limit=20&cursor=20
+
+### Duplicates and out-of-order events are audited too
+GET {{base}}/junctions/{{j}}/history?event_type=TELEMETRY_DUPLICATE_IGNORED
+
+### Unknown event_type -> 400
+GET {{base}}/junctions/{{j}}/history?event_type=NOT_A_TYPE
+
+
+############################################################################
+# Controller simulation (desired vs actual)
+############################################################################
+
+### Controller stops auto-acking: commands now wait for /controller/ack
+POST {{base}}/controller/mode
+Content-Type: application/json
+
+{ "junction_id": "{{j}}", "mode": "MANUAL" }
+
+### (trigger a switch: e.g. the forklift EAST request above, then wait for the YELLOW to be commanded)
+
+### NACK the pending command -> DEGRADED, desired ALL_RED (fail-safe command sent)
+POST {{base}}/controller/ack
+Content-Type: application/json
+
+{ "junction_id": "{{j}}", "result": "NACK" }
+
+### RETURN_TO_AUTOMATIC now -> 409 SIGNALS_NOT_CONFIRMED_SAFE (ALL_RED not confirmed yet)
+POST {{base}}/junctions/{{j}}/commands
+Content-Type: application/json
+
+{ "type": "RETURN_TO_AUTOMATIC", "operator_id": "alice" }
+
+### ACK the fail-safe ALL_RED -> actual = ALL_RED (still DEGRADED until an operator returns it)
+POST {{base}}/controller/ack
+Content-Type: application/json
+
+{ "junction_id": "{{j}}", "result": "ACK" }
+
+### ACK a specific (old) command id -> ignored, audited STALE_ACK_IGNORED
+POST {{base}}/controller/ack
+Content-Type: application/json
+
+{ "junction_id": "{{j}}", "command_id": "{{j}}-c1", "result": "ACK" }
+
+### Delayed ACK 5 s (> 3 s ack timeout) -> junction goes DEGRADED at 3 s; the late ACK is then stale
+POST {{base}}/controller/ack
+Content-Type: application/json
+
+{ "junction_id": "{{j}}", "result": "DELAYED_ACK", "delay_ms": 5000 }
+
+### Controller OFFLINE -> FAIL_SAFE, actual = UNKNOWN
+POST {{base}}/controller/mode
+Content-Type: application/json
+
+{ "junction_id": "{{j}}", "mode": "OFFLINE" }
+
+### ACK while OFFLINE -> 409 CONTROLLER_OFFLINE
+POST {{base}}/controller/ack
+Content-Type: application/json
+
+{ "junction_id": "{{j}}", "result": "ACK" }
+
+### Back to normal: the FAIL_SAFE ALL_RED gets re-sent and auto-acked; then RETURN_TO_AUTOMATIC
+POST {{base}}/controller/mode
+Content-Type: application/json
+
+{ "junction_id": "{{j}}", "mode": "AUTO_ACK" }
+
+### Unknown result -> 400
+POST {{base}}/controller/ack
+Content-Type: application/json
+
+{ "junction_id": "{{j}}", "result": "MAYBE" }
+
+
+############################################################################
+# Realtime
+############################################################################
+
+### SSE stream: `snapshot` on connect and after every change, `audit` rows, heartbeat every 15 s.
+### REST Client buffers streams; easier in a browser tab or: curl -N http://localhost:3001/api/junctions/junction-a/stream
+GET {{base}}/junctions/{{j}}/stream
+Accept: text/event-stream

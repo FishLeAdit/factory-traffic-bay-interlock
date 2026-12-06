@@ -113,6 +113,17 @@ export class JunctionActor {
     return () => this.listeners.delete(listener);
   }
 
+  /**
+   * Re-sends the current snapshot to listeners without changing anything (e.g. after the
+   * controller simulator's mode changed, which is not junction state). Runs through the mailbox
+   * so it is ordered after anything already queued.
+   */
+  republish(): Promise<void> {
+    const run = this.tail.then(() => this.publish([]));
+    this.tail = run.catch(() => undefined);
+    return run;
+  }
+
   // ---------------------------------------------------------------------------
 
   private process(input: Input, opts: EnqueueOptions): ActorResult {

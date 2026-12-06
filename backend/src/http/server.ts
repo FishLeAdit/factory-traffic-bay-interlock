@@ -1,23 +1,45 @@
-import express, { type Express } from 'express';
-import type { EngineRegistry } from '../app/engineRegistry.js';
-import type { SimulatedController } from '../infra/controller/SimulatedController.js';
+import express, { type Express, type RequestHandler } from 'express';
+import { makeContext, type ServerDeps } from './context.js';
+import { errorHandler, notFound } from './errors.js';
+import { controllerRouter } from './routes/controller.js';
+import { junctionsRouter } from './routes/junctions.js';
+import { telemetryRouter } from './routes/telemetry.js';
 
-export interface ServerDeps {
-  registry: EngineRegistry;
-  controller: SimulatedController;
-}
+export type { ServerDeps } from './context.js';
 
-export function createServer(deps?: ServerDeps): Express {
+/** Open CORS: the console is an internal tool; the Vite proxy covers dev anyway. */
+const cors: RequestHandler = (req, res, next) => {
+  res.set({
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+  });
+  if (req.method === 'OPTIONS') {
+    res.sendStatus(204);
+    return;
+  }
+  next();
+};
+
+export function createServer(deps: ServerDeps): Express {
+  const ctx = makeContext(deps);
   const app = express();
+  app.disable('x-powered-by');
+  app.use(cors);
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
-      time: new Date().toISOString(),
-      junctions: deps?.registry.list().map((a) => ({ id: a.id, mode: a.state.mode, stage: a.state.stage })) ?? [],
+      time: new Date(deps.registry.now()).toISOString(),
+      junctions: deps.registry.list().map((a) => ({ id: a.id, mode: a.state.mode, stage: a.state.stage })),
     });
   });
+  app.use('/api', telemetryRouter(ctx));
+  app.use('/api', junctionsRouter(ctx));
+  app.use('/api', controllerRouter(ctx));
 
+  app.use('/api', notFound);
+  app.use(errorHandler);
   return app;
 }

@@ -1,6 +1,6 @@
 import { buildConfig, createJunctionState, type ConfigOverrides } from '../domain/index.js';
 import type { ControllerFeedback, SignalController } from '../infra/controller/SignalController.js';
-import type { JunctionRecord, JunctionRepo } from '../infra/repo.js';
+import type { AuditFilter, JunctionRecord, JunctionRepo, StoredAudit } from '../infra/repo.js';
 import { InvalidConfigError, JunctionExistsError, JunctionNotFoundError } from './errors.js';
 import { JunctionActor, type ActorResult, type Clock } from './junctionActor.js';
 
@@ -68,6 +68,17 @@ export class EngineRegistry {
     const actor = this.spawn({ id: req.id, name: req.name, version: 0, created_at: now, state });
     // A new junction shows nothing confirmed yet: command ALL_RED and start from there.
     return actor.enqueue({ type: 'RECOVER', reason: 'CREATED' });
+  }
+
+  /** Read-only audit query for one junction (404s via require). */
+  history(id: string, filter: AuditFilter): StoredAudit[] {
+    this.require(id);
+    return this.deps.repo.queryAudit(id, filter);
+  }
+
+  /** The engine's clock (injectable for tests). */
+  now(): number {
+    return this.clock();
   }
 
   get(id: string): JunctionActor | undefined {
