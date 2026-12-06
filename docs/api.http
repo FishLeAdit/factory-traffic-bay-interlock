@@ -417,7 +417,7 @@ Content-Type: application/json
 # Realtime
 ############################################################################
 
-### SSE stream: `snapshot` on connect and after every change, `audit` rows, heartbeat every 15 s.
+### SSE stream: `snapshot` on connect and after every change, `audit` rows, heartbeat event every 15 s.
 ### REST Client buffers streams; easier in a browser tab or: curl -N http://localhost:3001/api/junctions/junction-a/stream
 GET {{base}}/junctions/{{j}}/stream
 Accept: text/event-stream

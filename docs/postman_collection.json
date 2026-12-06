@@ -954,7 +954,7 @@
       "name": "Realtime",
       "item": [
         {
-          "name": "SSE stream: `snapshot` on connect and after every change, `audit` rows, heartbeat every 15 s.",
+          "name": "SSE stream: `snapshot` on connect and after every change, `audit` rows, heartbeat event every 15 s.",
           "description": "REST Client buffers streams; easier in a browser tab or: curl -N http://localhost:3001/api/junctions/junction-a/stream",
           "request": {
             "method": "GET",

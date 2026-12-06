@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import express, { type Express, type RequestHandler } from 'express';
 import { makeContext, type ServerDeps } from './context.js';
 import { errorHandler, notFound } from './errors.js';
@@ -23,6 +24,9 @@ const cors: RequestHandler = (req, res, next) => {
 
 export function createServer(deps: ServerDeps): Express {
   const ctx = makeContext(deps);
+  // Changes on every process start. Clients compare it to notice a restart and reconnect their
+  // live stream at once, even if the restart was quicker than their health polling.
+  const instance = randomUUID();
   const app = express();
   app.disable('x-powered-by');
   app.use(cors);
@@ -31,6 +35,7 @@ export function createServer(deps: ServerDeps): Express {
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
+      instance,
       time: new Date(deps.registry.now()).toISOString(),
       junctions: deps.registry.list().map((a) => ({ id: a.id, mode: a.state.mode, stage: a.state.stage })),
     });

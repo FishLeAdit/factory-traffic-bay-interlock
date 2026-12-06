@@ -762,7 +762,7 @@ malformed, duplicate and out-of-order cases, is in [`docs/api.http`](docs/api.ht
 | GET | `/junctions` | Snapshots of all junctions | 200 | |
 | POST | `/junctions` | Create a junction: `{ id, name, phases?, timings? }` | 201 | 400 invalid or unsafe config, 409 id exists |
 | GET | `/junctions/:id` | Snapshot: mode, stage, desired and actual signals, queues, pending command, controller status, scores | 200 | 404 |
-| GET | `/junctions/:id/stream` | SSE: `snapshot` on connect and after every change, `audit` rows, heartbeat every 15 s | 200 | 404 |
+| GET | `/junctions/:id/stream` | SSE: `snapshot` on connect and after every change, `audit` rows, `heartbeat` event every 15 s | 200 | 404 |
 | POST | `/junctions/:id/commands` | `MANUAL_GREEN_REQUEST { phase, operator_id, duration_s?, command_id? }` or `RETURN_TO_AUTOMATIC { operator_id, command_id? }` | 202 applied, 200 no-op | 400 invalid, 404, 409 conflicts with current state |
 | GET | `/junctions/:id/history` | Audit log; `?event_type=&direction=&mode=&from=&to=&limit=&cursor=&order=`, newest first by default | 200 `{ items, next_cursor }` | 400, 404 |
 | POST | `/telemetry/events` | One event or an array (below) | 202 accepted; 200 duplicate or ignored; array: 200 `{ results }` | 400 malformed, 404 unknown junction |

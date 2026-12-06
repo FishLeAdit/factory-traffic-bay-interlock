@@ -100,6 +100,8 @@ export interface HistoryPage {
 }
 
 export interface HealthView {
+  /** Changes on every backend start; used to notice a restart. */
+  instance: string;
   status: string;
   time: string;
   junctions: { id: string; mode: Mode; stage: Stage }[];

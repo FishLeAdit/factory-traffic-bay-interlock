@@ -24,11 +24,22 @@ export const historyKey = (id: string | null) => ['history', id] as const;
  *   API comes back after being unreachable (`backendDown` true -> false) -> reconnect at once, so a
  *   restarted backend is picked up within seconds.
  */
-export function useJunctionStream(id: string | null, backendDown = false) {
+export function useJunctionStream(id: string | null, backendDown = false, serverInstance?: string) {
   const qc = useQueryClient();
   const [streamUp, setStreamUp] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const wasDown = useRef(backendDown);
+  const lastInstance = useRef(serverInstance);
+
+  // The backend restarted (its instance id changed): reconnect now, even if the restart was so
+  // quick that the health check never saw it down.
+  useEffect(() => {
+    if (serverInstance && lastInstance.current && serverInstance !== lastInstance.current) {
+      setStreamUp(false);
+      setAttempt((n) => n + 1);
+    }
+    if (serverInstance) lastInstance.current = serverInstance;
+  }, [serverInstance]);
 
   // Backend reachable again after an outage: whatever connection we hold is suspect, start fresh.
   useEffect(() => {

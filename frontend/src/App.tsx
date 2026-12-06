@@ -25,7 +25,7 @@ export default function App() {
   const activeId = selected && (!known || known.some((j) => j.id === selected)) ? selected : (known?.[0]?.id ?? null);
 
   // health.isError (not backendDown, which itself depends on the stream) tells the stream to reconnect after an outage.
-  const stream = useJunctionStream(activeId, health.isError);
+  const stream = useJunctionStream(activeId, health.isError, health.data?.instance);
   const now = useServerNow(stream.junction, stream.receivedAt);
   const junction = stream.junction;
 
