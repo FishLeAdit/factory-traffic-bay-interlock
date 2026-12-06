@@ -24,8 +24,9 @@ Also: [Operator Console & demo script](#operator-console--demo-script) · [API r
 
 ## 0. Quick start
 
-Requires **Node.js 22+** and npm. (`better-sqlite3` installs a prebuilt binary on Windows, macOS
-and Linux.)
+Requires **Node.js 22+** and npm. No C++ build tools are needed: `better-sqlite3` ships prebuilt
+binaries for Windows, macOS and Linux, and the project's `.npmrc` stops npm from trying to compile
+it anyway (an npm quirk when installing from a lockfile).
 
 ```bash
 npm install     # installs both workspaces (backend, frontend)
