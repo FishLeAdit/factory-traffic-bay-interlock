@@ -607,13 +607,43 @@ not part of the submission; the decisions that matter are copied into §1–§4 
   breaking the immutable audit log (an audited "Clear all queues" plus a developer-only
   `db:reset`, instead of a delete endpoint).
 
-**What the author decided:** scope and priorities (for example simplifying the console and adding
-animations, writing the README's core sections before the console revamp, keeping the traffic
-simulator optional and after the README), and which of Claude Code's proposals to adopt.
+### My part (author)
 
-> **TODO (author, before submitting):** describe in your own words what you reviewed yourself, what
-> you changed by hand, and which decisions were yours from the start (for example the stack and
-> the decision record). Then delete this note.
+Claude Code wrote most of the code. My job was to understand the problem, decide what to build and
+in what order, check the results, and steer.
+
+- **Understanding the brief.** I started from the brief and what it says it evaluates: safety,
+  data consistency and clean architecture first, then the README, with the dashboard secondary.
+  Where the brief was ambiguous or incomplete (the missing `junction_id`, the wording of the
+  no-conflicting-greens rule, the scope of `sequence_no`), I wanted a written decision rather than
+  a silent guess; those decisions are in §4.
+- **Planning with the AI.** Together with Claude Code I turned the brief into a decision record
+  (architecture rules, the emergency and manual-override policy, the recovery approach) and a
+  phased plan, each phase with a time box, a "done when" check and a cut list, so that even a
+  partial submission would be safe and coherent. The order was deliberate: the pure domain engine
+  and its tests first, then persistence and crash recovery, then the API, the console and the
+  README.
+- **Directing the build.** I ran the work one phase at a time and checked each phase against its
+  "done when" line before it was committed. I changed the plan as I learned: writing the README's
+  core sections before the console revamp, splitting the README into two passes, adding phases
+  when testing showed a gap, and keeping optional work out of the way of the mandatory parts.
+- **Checking against the brief.** Several times I asked for a fresh comparison of the brief, the
+  decision record and the code, and for an explanation of where they differed. Those reviews
+  found real gaps that were then fixed (see the list above).
+- **Testing it myself.** I ran the test suite and used the console myself, and questioned what I
+  saw. Three of those questions became changes:
+  - vehicles standing still on a green light, which led to the "Simulate traffic" toggle and to
+    explaining that a clearance is a sensor report;
+  - clearing a vehicle on a red light with no consequence, which led to the
+    `VEHICLE_CLEARED_ON_RED` audit entry;
+  - a junction that looked stuck during an emergency, which led to the console explaining which
+    emergency vehicle it is serving and what it is waiting for.
+
+  I also asked whether a "reset" button would break the immutable audit log, and chose the
+  audited "Clear all queues" plus a developer-only reset instead.
+- **Reviewing the result.** I checked the code and the behaviour against the brief, decided what to
+  keep, change or cut, and asked for the console to be simplified and made clearer when it got
+  too busy.
 
 ---
 
