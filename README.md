@@ -1,0 +1,491 @@
+# Factory Traffic & Bay Interlock System
+
+Event-driven backend and Operator Console for the CSI Smart Tech backend intern assessment (V3).
+It runs the signals at factory-floor junctions shared by trucks, forklifts, employee vehicles and
+emergency vehicles. Junction A is seeded on first boot; more junctions can be created at runtime.
+
+- **Backend:** Node 22, TypeScript (strict), Express 5, zod, SQLite (`better-sqlite3`), vitest
+- **Frontend:** Vite, React 19, TanStack Query, SSE with a polling fallback
+- **Tests:** 143 backend tests (domain, persistence, actor concurrency, crash recovery, HTTP)
+
+## Contents
+
+0. [Quick start](#0-quick-start)
+1. [Architecture & Concurrency Strategy](#1-architecture--concurrency-strategy)
+2. [Scheduling & State Machine](#2-scheduling--state-machine)
+3. [Crash Recovery Protocol](#3-crash-recovery-protocol)
+4. [Assumptions / Questions / Requirement Issues](#4-assumptions--questions--requirement-issues)
+5. [Implementation Status & Next Steps](#5-implementation-status--next-steps)
+6. [AI / Tool Usage](#6-ai--tool-usage)
+
+Also: [Operator Console & demo script](#operator-console--demo-script) · [API reference](#api-reference)
+
+---
+
+## 0. Quick start
+
+_To be completed at the end of the build: install, `npm run dev`, `npm test`, ports, database location and reset._
+
+---
+
+## 1. Architecture & Concurrency Strategy
+
+### Layers
+
+The brief asks for four separated layers. Each one is a folder under `backend/src`, and
+dependencies only point downwards or into the domain.
+
+```
+ Transport     ┌──────────────────────────────────────────────────┐
+               │ http/  Express 5 routes, zod schemas, SSE,       │  intents only: no endpoint
+               │        one error handler                         │  accepts a signal colour
+               └─────────────────────────┬────────────────────────┘
+                                         │ actor.enqueue(input)
+ Application   ┌─────────────────────────▼────────────────────────┐
+               │ app/   EngineRegistry: one actor per junction,   │
+               │        boot + recovery, 250 ms TICK loop         │
+               │        JunctionActor: FIFO mailbox               │
+               └──────────┬─────────────────────────┬─────────────┘
+                          │ reduce(state,input,now) │ persist, then send
+               ┌──────────▼───────────┐  ┌──────────▼──────────────────────┐
+               │ domain/  (pure)      │  │ infra/                          │
+               │ reducer, invariants, │  │ db.ts, repo.ts (SQLite)         │  Persistence
+               │ scheduler, telemetry,│  │ controller/SignalController     │  Controller adapter
+               │ config, types        │  │ controller/SimulatedController  │
+               └──────────────────────┘  └─────────────────────────────────┘
+ Domain                                   Infrastructure
+```
+
+| Brief layer | Where | Notes |
+|---|---|---|
+| Transport (REST) | `src/http/` | Validation with zod, `{ error: { code, message, details } }` on every error |
+| Domain engine | `src/domain/` | Framework-agnostic; testable without HTTP, DB or a browser |
+| Persistence | `src/infra/db.ts`, `src/infra/repo.ts` | SQLite, WAL, `synchronous = FULL`, forward-only migrations |
+| Controller adapter | `src/infra/controller/` | `SignalController` port; `SimulatedController` stands in for the PLC |
+
+### The domain is a pure function
+
+The entire junction logic is one function:
+
+```ts
+reduce(state, input, now) → { state, effects, outcome, changed }
+```
+
+- **Inputs:** `TELEMETRY`, `OPERATOR_COMMAND`, `CONTROLLER_RESULT` (ACK / NACK / OFFLINE),
+  `TICK`, `RECOVER`. Everything that can happen to a junction is one of these.
+- **Effects are data:** `SEND_CONTROLLER_COMMAND` and `AUDIT`. The reducer never performs I/O;
+  the actor executes the effects.
+- **Time is a parameter.** The domain never reads the clock or sets a timer. Every timing rule
+  (yellow, all-red, min/max green, ACK timeout, manual expiry) is a deadline compared against
+  `now`, so every safety rule is unit-testable by passing in times.
+- The input state is deep-cloned and never mutated. The same inputs always give the same outputs.
+- A test (`test/domain/stateMachine.test.ts`, "Architecture") fails if any file in `src/domain`
+  imports express, better-sqlite3, `fs`, `http` or any `node:` module.
+
+### Concurrency: one actor per junction
+
+> Requirement: events arriving milliseconds apart must not corrupt the state machine.
+
+Every mutation for a junction (telemetry, operator command, controller reply, timer tick,
+recovery) goes through `JunctionActor.enqueue(input)`. The mailbox is a promise chain: each input
+starts only after the previous one has finished, in arrival order. HTTP handlers `await` their
+input's result.
+
+For each input, `process()` runs these steps **synchronously**, with no `await` in between, so
+nothing else can run on that junction until they are all done:
+
+1. **Idempotency check.** A known `event_id` (telemetry) or `command_id` (operator command)
+   returns the original outcome and changes nothing.
+2. **`reduce(state, input, now)`.** Pure; no I/O.
+3. **One SQLite transaction:** the dedup row, the new state (with an optimistic version check)
+   and all audit rows. This is the write-ahead step.
+4. **Only after the commit:** send controller commands.
+5. **Publish** the new snapshot to SSE subscribers.
+
+Why this is safe for events milliseconds apart:
+
+- **No interleaving.** Two requests that arrive 1 ms apart are queued, not run concurrently. Each
+  sees the state left by the one before it, so there is no read-modify-write race to lose.
+- **Atomic commits.** State, audit rows and the dedup marker are written in one transaction.
+  A crash or error mid-input leaves neither half-applied state nor a lost event.
+- **Write-ahead to the controller.** The controller is told about a signal change only after the
+  database holds it. The database can never be behind what the lamps were told.
+- **Failure leaves memory untouched.** If the commit throws, the in-memory state is not replaced,
+  nothing is sent, the event is not marked processed (so the sender can retry), and the mailbox
+  carries on with the next input.
+- **Second safeguard: optimistic locking.** `junctions.version` is bumped on every save with
+  `UPDATE … WHERE version = ?`. A lost update throws `VersionConflictError` (HTTP 409
+  `CONCURRENT_MODIFICATION`) and the actor reloads from the database. With one process this
+  should never fire; it guards against a second writer.
+- **Controller replies and ticks use the same mailbox.** A late ACK cannot race an operator
+  command. The tick loop skips a junction whose previous TICK is still queued, so ticks never
+  pile up behind slow work.
+- **Junctions are independent.** Each has its own actor, state, version and audit sequence, so
+  Junction B never waits for Junction A.
+
+`audit_log.seq` is assigned inside the commit transaction, per junction, so it is gap-free and
+records the exact order in which the actor processed inputs. The Operator Console's stress-test
+button fires five conflicting requests in the same tick; the audit log then shows them in one
+clean serial order.
+
+Tests: `test/app/concurrency.test.ts` (200 concurrent enqueues: FIFO order, consistent queues,
+DB equals memory, gap-free audit; the stress-test scenario; write-ahead ordering; rollback on a
+failed write; version conflict; junction independence) and `test/app/dedup.test.ts`.
+
+### Data consistency: telemetry ingestion (`POST /api/telemetry/events`)
+
+| Rule | How |
+|---|---|
+| Reject malformed payloads | zod schema → 400 with per-field errors. A batch (array) is validated in full, and every junction id resolved (404), before any event is applied |
+| Deduplicate by `event_id` | `processed_events(event_id PRIMARY KEY)`, inserted in the same transaction as the state change. A replay returns 200 `{ status: "duplicate" }`, changes nothing and is audited `TELEMETRY_DUPLICATE_IGNORED`. A replay with a *different* payload is still a duplicate; the audit row records `payload_matches: false` |
+| Out-of-order `sequence_no` | `last_seq` is kept per vehicle. An event with `sequence_no ≤ last_seq` is ignored (200, `OUT_OF_ORDER`) and audited `TELEMETRY_OUT_OF_ORDER_IGNORED` |
+| Queues never below 0 | Queues are **sets of vehicle ids** per direction, not counters. A CLEARED for a vehicle that isn't queued changes nothing and leaves a tombstone, so a later ARRIVED with a lower `sequence_no` cannot bring it back |
+| Duplicate arrival | A second ARRIVED for a vehicle already queued is ignored (`ALREADY_QUEUED`) |
+
+---
+
+## 2. Scheduling & State Machine
+
+### Stage machine
+
+```
+          ┌──────────────── GREEN(P) ────────────────┐
+          │  P GREEN, every other approach RED       │
+          │  leaves when the mode's rule picks       │
+          │  another phase (see "Who picks")         │
+          └───────────────────┬──────────────────────┘
+                              │ command YELLOW(P), await ACK
+          ┌───────────────────▼──────────────────────┐
+          │  YELLOW(P)   ≥ 5 s, counted from the ACK  │
+          └───────────────────┬──────────────────────┘
+                              │ command ALL_RED, await ACK
+          ┌───────────────────▼──────────────────────┐
+          │  ALL_RED     ≥ 2 s, counted from the ACK  │
+          └───────────────────┬──────────────────────┘
+                              │ command GREEN(next phase), await ACK
+                              └──────────► GREEN(Q)
+
+  Fault path (any stage): command ALL_RED immediately → DEGRADED or FAIL_SAFE, held there.
+```
+
+| Stage | Desired signals | Leaves when | Next |
+|---|---|---|---|
+| `GREEN(P)` | phase P GREEN, all others RED | the mode's rule picks another phase Q (AUTOMATIC also waits for min green) | `YELLOW(P)`, with `next_phase = Q` |
+| `YELLOW(P)` | phase P YELLOW, all others RED | ACK received **and** `yellow_ms` (≥ 5000) elapsed since the ACK | `ALL_RED` |
+| `ALL_RED` | every approach RED | ACK received **and** `all_red_ms` (≥ 2000) elapsed since the ACK | `GREEN(next_phase)` |
+
+The stage machine is advanced after every input (usually the 250 ms TICK). **Nothing advances
+while a command is unacknowledged.** `GREEN → GREEN` is impossible: the only way into GREEN is
+from a confirmed ALL_RED that has lasted at least `all_red_ms`.
+
+### Desired vs actual state
+
+- `issue()` in `reducer.ts` is the **only** code that changes signals. It sets `desired_signals`,
+  records `pending_command { command_id, signals, sent_at, ack_deadline }` and emits the command.
+- `actual_signals` changes **only** when the controller ACKs that `command_id`. Stage timers start
+  at the ACK, not at the send, so the junction always shows at least 5 s of yellow and 2 s of
+  all-red as confirmed by the controller.
+- Command ids are `${junction_id}-c${n}`. An ACK or NACK for anything other than the pending
+  command is ignored and audited `STALE_ACK_IGNORED`.
+
+**Faults**
+
+| Event | Result |
+|---|---|
+| NACK, ACK timeout (3000 ms), or ACK reporting signals different from the command | `DEGRADED` (or `FAIL_SAFE` if already DEGRADED) |
+| Controller OFFLINE, or ACK reporting an unsafe state (conflicting greens) | `FAIL_SAFE` immediately; `actual_signals` becomes `UNKNOWN` |
+| A command that would break an invariant | Blocked before it reaches the controller: `INVARIANT_VIOLATION_BLOCKED`, then `FAIL_SAFE` |
+
+Entering a fault mode commands ALL_RED at once, cancels any manual override and stops
+scheduling. In FAIL_SAFE, ALL_RED is re-sent every `ack_timeout_ms` until the controller
+confirms it. Leaving a fault mode requires **both** a confirmed ALL_RED (`actual` = all RED, no
+pending command) **and** an operator `RETURN_TO_AUTOMATIC`. Otherwise the command is rejected
+with 409 `SIGNALS_NOT_CONFIRMED_SAFE`. There is no automatic recovery.
+
+### Safety invariants, checked before every command
+
+`src/domain/invariants.ts` runs inside `issue()`, before any command can be emitted:
+
+- **`checkSafeSignals`:** at most one phase may show anything other than RED. YELLOW counts as
+  active, so a YELLOW on one axis next to a GREEN on the other is also a violation. Approaches not
+  served by any phase must stay RED. This check also runs on every state the controller *reports*.
+- **`checkLegalTransition`** (normal commands): no command while one is awaiting ACK;
+  GREEN → YELLOW only; YELLOW → RED only; RED never goes straight to YELLOW; GREEN only from a
+  confirmed ALL_RED of at least `all_red_ms`; YELLOW ends only after at least `yellow_ms`.
+
+A randomized test (`test/domain/property.test.ts`, 20 seeds × 1000 random inputs) asserts after
+every step that the signals are safe and that no clearance was skipped.
+
+### Scoring formula (AUTOMATIC mode)
+
+Exactly as implemented in `src/domain/scheduler.ts`:
+
+```
+score(phase) = W_Q × queue_count(phase)
+             + Σ priority(v) over vehicles in the phase   TRUCK = 3, FORKLIFT = 2, EMPLOYEE_VEHICLE = 1
+             + W_T × max_wait_s(phase)
+             + (max_wait_s(phase) > STARVATION_S ? STARVATION_BONUS : 0)
+```
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `W_Q` (`queue_weight`) | 1 | weight per queued vehicle |
+| priorities | TRUCK 3, FORKLIFT 2, EMPLOYEE_VEHICLE 1 | the brief's order EMERGENCY > TRUCK > FORKLIFT > EMPLOYEE_VEHICLE; EMERGENCY scores 0 here because it triggers preemption instead |
+| `W_T` (`wait_weight_per_s`) | 0.2 | per second the oldest vehicle in the phase has waited |
+| `STARVATION_S` | 60 | wait after which a phase counts as starving |
+| `STARVATION_BONUS` | 1000 | large enough that a starving phase always wins |
+| `switch_ratio` | 1.2 | hysteresis: a challenger must beat the current phase by 20 % |
+
+- `queue_count` and `max_wait_s` cover all directions in the phase (NS = NORTH + SOUTH).
+- Wait time is measured from the **server's receive time**, not the sensor's timestamp, so a
+  skewed sensor clock cannot change the score.
+- Example: NS has 3 TRUCKs and 2 FORKLIFTs that have waited 20 s, so
+  5 + (9 + 4) + 0.2 × 20 = **22**. EW has 1 EMPLOYEE_VEHICLE that has waited 20 s, so
+  1 + 1 + 4 = **6**. EW must exceed 22 × 1.2 = 26.4 to win on score. Once its vehicle has
+  waited over 60 s, the 1000 bonus makes it win outright.
+
+### Switch rule
+
+Evaluated on every TICK while the junction is in a confirmed GREEN in AUTOMATIC mode. The rules
+are checked in this order, and the first that applies decides:
+
+1. Green has lasted less than `min_green_ms` (10 s) → **stay**.
+2. No other phase has a waiting vehicle → **stay** (the junction rests on green).
+3. The current phase's queue is empty → **switch**.
+4. Green has lasted at least `max_green_ms` (60 s) → **switch**.
+5. Best challenger's score > current score × 1.2 → **switch**.
+6. Otherwise → **stay**.
+
+The challenger is the highest-scoring other phase with at least one waiting vehicle. Ties go to
+the phase listed first in the junction's config, so the outcome is deterministic. Every
+switch is audited as `PHASE_SWITCH_DECIDED` with the reason and all phase scores.
+
+### Who picks the next green, by mode
+
+| Mode | Next green | Entered by | Left by |
+|---|---|---|---|
+| `AUTOMATIC` | the switch rule above | default; manual expiry or return; last emergency cleared | manual request, emergency, fault |
+| `MANUAL` | the operator's phase (min green ignored; clearance still applies) | `MANUAL_GREEN_REQUEST` while stable on GREEN | `RETURN_TO_AUTOMATIC`, expiry, emergency, fault |
+| `EMERGENCY` | the phase of the oldest queued emergency vehicle (FIFO) | an EMERGENCY vehicle arrives | the last emergency vehicle clears → AUTOMATIC |
+| `DEGRADED` | none; held at ALL_RED | first NACK, timeout or divergence | confirmed ALL_RED + `RETURN_TO_AUTOMATIC` |
+| `FAIL_SAFE` | none; ALL_RED re-sent until confirmed | OFFLINE, unsafe report, blocked invariant, a fault while DEGRADED | confirmed ALL_RED + `RETURN_TO_AUTOMATIC` |
+
+### Emergency preemption & manual override policy
+
+The brief asks for a documented policy on three points: conflicting operator commands, an
+emergency arriving during MANUAL mode, and manual override expiry.
+
+**Emergency preemption**
+- An `EMERGENCY` vehicle arriving puts the junction in `EMERGENCY` mode, targeting the phase that
+  serves its direction.
+- If that phase is already GREEN, it is held. If the other phase is GREEN, YELLOW is commanded
+  while processing the arrival itself, **ignoring min green**: YELLOW 5 s → ALL_RED 2 s →
+  GREEN(target). Clearance is never skipped; "immediately" means "without waiting for min green".
+  (If the current GREEN is still awaiting its ACK, the switch starts as soon as that ACK arrives.)
+- If a clearance is already under way, its destination is **retargeted** to the emergency phase
+  (`EMERGENCY_RETARGETED`).
+- Emergencies from conflicting directions are served **first come, first served** by arrival
+  order. A later one is audited `EMERGENCY_QUEUED` and served after the first clears.
+- When the last emergency vehicle clears, the junction returns to `AUTOMATIC`.
+- **Emergency during DEGRADED / FAIL_SAFE:** no preemption. The signals cannot be trusted, so the
+  junction stays ALL_RED and audits `EMERGENCY_DURING_FAULT`, and the console shows an alert.
+
+**Emergency during MANUAL:** the emergency wins. The manual override is **cancelled, not
+resumed** (`MANUAL_CANCELLED_BY_EMERGENCY`), and after the emergency the junction returns to
+AUTOMATIC. An operator who still wants manual control must request it again.
+
+**Conflicting operator commands**
+- `MANUAL_GREEN_REQUEST` is accepted only while the junction is stable on GREEN with no command
+  awaiting ACK. During YELLOW, ALL_RED or an unconfirmed command it is rejected with
+  409 `TRANSITION_IN_PROGRESS`. Of two simultaneous requests, the first through the mailbox is
+  applied. If it starts a transition (it asks for the phase that isn't green), the second gets a
+  clear 409. If it asks for the phase that is already green, no transition starts and the second
+  replaces it, as below.
+- Once stable, a newer request from any operator replaces the current one
+  (**last writer wins**), audited `MANUAL_OVERRIDE_REPLACED` with both operator ids.
+- Rejected with 409 `EMERGENCY_ACTIVE` during an emergency and 409 `JUNCTION_FAULT` during
+  DEGRADED or FAIL_SAFE.
+- Idempotent by `command_id`: repeating a command id returns the original result, even if it was
+  a rejection.
+
+**Manual expiry:** `duration_s` defaults to 120 and is capped at 300. At `manual_expires_at` the
+junction returns to AUTOMATIC (`MANUAL_EXPIRED`). `RETURN_TO_AUTOMATIC` ends it early.
+
+---
+
+## 3. Crash Recovery Protocol
+
+### What is persisted
+
+Every input that changes anything is committed in **one SQLite transaction** before any command
+reaches the controller. The database runs in WAL mode with `synchronous = FULL`, so a committed
+transaction survives a process kill (and a power loss).
+
+| Table | Holds |
+|---|---|
+| `junctions` | `state_json`: mode, fault reason, stage, active and next phase, stage start time, desired and actual signals, pending command, manual override (with its expiry time), command counter. Also `config_json` and `version` |
+| `queue_vehicles` | every queued vehicle: direction, type, sequence number, arrival time and order |
+| `vehicle_seq` | last `sequence_no` per vehicle, plus tombstones for cleared vehicles |
+| `processed_events`, `processed_commands` | idempotency keys with the original outcome |
+| `audit_log` | the append-only history. SQLite triggers abort any `UPDATE` or `DELETE` |
+
+Not persisted: the simulated controller's mode (it restarts as `AUTO_ACK`) and SSE connections
+(the console reconnects automatically).
+
+### What a crash can interrupt
+
+Because commits happen before sends, every crash point leaves a consistent database:
+
+| Killed… | Database | Lamps | Effect |
+|---|---|---|---|
+| before the commit | old state; event not marked processed | unchanged | The sender retries; the retry is applied once |
+| after the commit, before the send | new state with a pending command | unchanged | Recovery discards that command (below) |
+| after the send | new state with a pending command | may have changed | Recovery discards it; its late ACK is stale |
+
+### Boot sequence
+
+1. Open the database and run migrations. If there are no junctions, seed `junction-a`.
+2. Load every junction and create its actor.
+3. Put `RECOVER('BOOT')` into each junction's mailbox. The domain then:
+   - **discards the pending command.** Command numbering continues from the persisted counter,
+     so a late ACK for the old command id is ignored as `STALE_ACK_IGNORED`;
+   - sets `actual_signals` to `UNKNOWN` and controller status to `UNKNOWN`;
+   - keeps the mode if the junction was DEGRADED or FAIL_SAFE. Otherwise the mode becomes
+     EMERGENCY if an emergency vehicle is still queued, MANUAL if a manual override is still
+     stored, else AUTOMATIC;
+   - **commands ALL_RED** and audits `RECOVERED_AFTER_RESTART` with the state it found.
+4. Start the 250 ms tick loop and the HTTP server.
+5. Normal rules take over. When the controller ACKs the ALL_RED, the 2 s all-red runs from that
+   ACK, then GREEN goes to: the emergency phase, the manual phase, the phase the junction was
+   heading to before the crash, or the best-scoring phase, in that order. If the controller does
+   not ACK within the 3 s timeout, the junction goes DEGRADED (FAIL_SAFE if it was already
+   DEGRADED) and waits for an operator.
+
+### Scenarios
+
+| Killed while… | After restart |
+|---|---|
+| stable GREEN NS | ALL_RED, then NS GREEN again after ACK + 2 s |
+| mid-YELLOW NS (heading to EW) | ALL_RED; the remaining yellow is not resumed. Then EW GREEN after ACK + 2 s |
+| mid-ALL_RED (heading to EW) | ALL_RED re-asserted; the 2 s restarts from the new ACK. Then EW GREEN |
+| a command awaiting ACK | that command is dead; ALL_RED goes out under a new id; a late ACK for the old id is ignored |
+| MANUAL | still MANUAL; green for the manual phase after ALL_RED; expires at the original time (on the first tick if it passed during the downtime) |
+| EMERGENCY, vehicle still queued | still EMERGENCY; green for the emergency phase after ALL_RED |
+| DEGRADED or FAIL_SAFE | still faulted at ALL_RED; leaving needs a confirmed ALL_RED and an operator `RETURN_TO_AUTOMATIC` |
+| any of the above, controller silent | ack timeout → DEGRADED (FAIL_SAFE if it was already DEGRADED; a FAIL_SAFE junction keeps re-sending ALL_RED) |
+
+Queues, sequence numbers, tombstones, idempotency keys and the full audit history are reloaded
+unchanged in every case.
+
+### Why everything goes through ALL_RED
+
+After a restart, the system cannot know what the lamps are showing: the process may have died
+after sending a command but before hearing the ACK, or the controller may have reset. Resuming
+from the persisted state could re-issue a GREEN while the other approach is still green, or cut
+a yellow short. ALL_RED is the one state that is safe whatever the lamps show. So recovery always
+re-establishes a **confirmed** ALL_RED first and treats the persisted state only as a guide to
+which phase should go next. Even a stable GREEN is re-asserted this way; it costs about 2 s plus
+the ACK round trip.
+
+### Evidence
+
+- `test/domain/recovery.test.ts`: killed mid-YELLOW comes back through ALL_RED and never straight
+  to GREEN; a silent controller after restart leads to DEGRADED; the old command id is dead;
+  manual and emergency survive; a faulted junction stays faulted.
+- `test/app/recovery.test.ts`: the same through the real database, with queues and audit history
+  checked after reload.
+- By hand: the backend was killed with `SIGKILL` while NS YELLOW was confirmed, then restarted.
+  The audit log showed `RECOVERED_AFTER_RESTART` → ALL_RED confirmed → EW GREEN, with queues
+  intact and the audit sequence continuous.
+
+---
+
+## 4. Assumptions / Questions / Requirement Issues
+
+### Requirement issues (gaps in the brief)
+
+- **Telemetry payload has no `junction_id` or `direction`.** The brief lists `event_id`,
+  `vehicle_id`, `vehicle_type`, `sequence_no`, `timestamp`, but an event must say which junction
+  and which approach it is about. Both fields were added and are required.
+- **No AGV vehicle type.** The brief's context mentions material-handling AGVs, but the
+  `vehicle_type` list is EMERGENCY, TRUCK, FORKLIFT, EMPLOYEE_VEHICLE. Only those four are
+  accepted. An AGV type would need a priority decision.
+- **`sequence_no` scope is unspecified.** We scope it **per vehicle**: an event is out of order if
+  its number is not higher than the last one applied for that vehicle.
+- **ACK timeout is unspecified.** We use 3000 ms, configurable per junction.
+
+### Interpretations
+
+- **"NORTH+SOUTH and EAST+WEST must never be GREEN simultaneously"** is read as the NS phase
+  versus the EW phase. Read literally, it would also forbid NORTH and SOUTH being green together,
+  which would make the normal NS phase impossible. The check is stricter than the wording: YELLOW
+  counts as active, so no two phases may be non-RED at once.
+- **"YELLOW (5 s) → ALL_RED (2 s)"** is treated as a minimum. Defaults are exactly 5 s and 2 s;
+  a junction may be configured longer; shorter values are rejected (400 `INVALID_CONFIG`).
+- **Stage timers start on the controller's ACK**, not when the command is sent. This is the safer
+  reading of "desired vs actual": the yellow the lamps really show lasts at least 5 s.
+- **"Emergency immediately triggers a safe transition"** means without waiting for min green.
+  The full YELLOW → ALL_RED clearance still applies.
+- **Manual override also ignores min green**, like an emergency. Clearance still applies.
+- **Emergency cancels a manual override with no resume afterwards.** Resuming a stale override
+  minutes later could surprise the operator who set it.
+- **No automatic recovery from DEGRADED or FAIL_SAFE.** A faulty controller needs a human to look
+  before traffic resumes.
+- **`event_id` is globally unique**, not per junction. A replay with a different payload is still
+  a duplicate: the first version wins and the audit row records `payload_matches: false`.
+- **A rejected operator command is also recorded under its `command_id`.** Retrying the same id
+  returns the same rejection even if the command would now succeed; the client must use a new id.
+- **Wait time uses the server's receive time**, not the sensor timestamp, so clock skew cannot
+  affect scoring. The sensor timestamp is kept for audit.
+- **HTTP status for faults:** a command rejected because the junction is in FAIL_SAFE returns
+  409 `JUNCTION_FAULT`, like the other state conflicts; 503 is not used.
+
+### Trade-offs
+
+- **Fault path and restart drop straight to ALL_RED, without YELLOW.** The brief forbids
+  GREEN → GREEN; a drop to all-red can never create a conflict, and it is what a hardware conflict
+  monitor does. Normal operation always uses the full clearance sequence. The cost is that a
+  driver approaching on green may see it go red without a yellow when the controller fails or the
+  backend restarts.
+- **Escalation:** the first NACK, timeout or divergence → DEGRADED; another fault while DEGRADED
+  (for example, the fail-safe ALL_RED itself not confirmed) → FAIL_SAFE. OFFLINE, an unsafe
+  report or a blocked invariant → FAIL_SAFE directly.
+- **Tombstones for cleared vehicles are kept for 10 minutes.** A very late duplicate ARRIVED after
+  that (with a new `event_id`) would be accepted. A second ARRIVED for a vehicle still queued is
+  always ignored.
+- **One process.** The actor mailbox serialises inputs within one Node process. Running several
+  instances would need a per-junction database lock instead (see §5).
+- **The phase model is generic:** any number of mutually conflicting phases can be configured
+  (a T-junction works). Pedestrian phases and left-turn phases are not modelled.
+
+### Questions we would ask the product owner
+
+1. Should restart recovery show YELLOW before ALL_RED when the last confirmed state was GREEN, or
+   is the physical controller expected to handle that itself?
+2. Is `sequence_no` per vehicle (our assumption), per sensor, or per junction?
+3. Should a manual override resume after an emergency clears?
+4. Where do AGVs fit in the priority order?
+5. Which protocol will real controllers use (Modbus, OPC UA, MQTT), and do they report actual lamp
+   state or only ACK/NACK?
+
+---
+
+## 5. Implementation Status & Next Steps
+
+_To be completed at the end of the build: ✅ / 🟡 / ❌ status table, cuts, and next steps._
+
+---
+
+## 6. AI / Tool Usage
+
+_To be completed at the end of the build._
+
+---
+
+## Operator Console & demo script
+
+_To be completed after the console revamp._
+
+## API reference
+
+_To be completed: endpoint table and the request collection in [`docs/api.http`](docs/api.http)._
