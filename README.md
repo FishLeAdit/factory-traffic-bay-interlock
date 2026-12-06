@@ -4,6 +4,9 @@ Event-driven backend and Operator Console for the CSI Smart Tech backend intern 
 It runs the signals at factory-floor junctions shared by trucks, forklifts, employee vehicles and
 emergency vehicles. Junction A is seeded on first boot; more junctions can be created at runtime.
 
+**Live demo:** https://factory-traffic-bay-interlock-kaxd.onrender.com (free hosting: after a quiet
+spell the first visit takes about a minute to wake up, and the demo data starts fresh).
+
 - **Backend:** Node 22, TypeScript (strict), Express 5, zod, SQLite (`better-sqlite3`), vitest
 - **Frontend:** Vite, React 19, TanStack Query, SSE with a polling fallback
 - **Tests:** 152 backend tests (domain, persistence, actor concurrency, crash recovery, HTTP)
@@ -60,7 +63,7 @@ The console's dev proxy expects the API on 3001.
 including malformed, duplicate and out-of-order cases (VS Code REST Client). The same requests
 are in [`docs/postman_collection.json`](docs/postman_collection.json) for Postman.
 
-**Deployment:** [`render.yaml`](render.yaml) deploys the app to Render as one web service: the
+**Deployment:** live at https://factory-traffic-bay-interlock-kaxd.onrender.com. [`render.yaml`](render.yaml) deploys the app to Render as one web service: the
 compiled backend serves both the API and the built console on the same origin, so no proxy or
 CORS setup is needed and the live stream works as it does locally. On Render's free plan the
 service sleeps after about 15 minutes idle (the first visit then takes about a minute), and its
