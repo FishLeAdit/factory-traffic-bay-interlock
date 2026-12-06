@@ -551,6 +551,7 @@ the ACK round trip.
 | §4.4 Junction switching and creation; loading, disabled and error states | ✅ | |
 | §5 README sections and API collection | ✅ | `docs/api.http` and a generated Postman collection |
 | Beyond the brief: red-light audit and traffic simulation | ✅ | `VEHICLE_CLEARED_ON_RED`; a "Simulate traffic" toggle that clears vehicles on confirmed green |
+| Console with custom phase layouts | 🟡 | The engine supports any phase layout (for example a T-junction, API-only). The console's floor plan, vehicle buttons and stress test always show four approaches; an arrival at an approach the junction doesn't serve is rejected with a clear 400 `DIRECTION_NOT_SERVED` |
 | Frontend automated tests | 🟡 | None. The console was checked in a headless browser (layout, stress test, offline banner, animations, reduced motion); the backend has 150 tests |
 | MQTT transport (bonus) | ❌ | Not built |
 
