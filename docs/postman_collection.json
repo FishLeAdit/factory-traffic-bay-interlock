@@ -1,0 +1,973 @@
+{
+  "info": {
+    "name": "Factory Traffic & Bay Interlock API",
+    "description": "Generated from docs/api.http by scripts/api-http-to-postman.mjs. Start the backend with `npm run dev` (API on :3001). Bump the `run` variable to replay the requests on the same database.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base",
+      "value": "http://localhost:3001/api"
+    },
+    {
+      "key": "j",
+      "value": "junction-a"
+    },
+    {
+      "key": "run",
+      "value": "1"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health & junctions",
+      "item": [
+        {
+          "name": "Health (lists every junction's mode + stage)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/health"
+          }
+        },
+        {
+          "name": "List junctions (full snapshots)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/junctions"
+          }
+        },
+        {
+          "name": "One junction: mode, stage, desired vs actual signals, queues, pending command, controller status, scores",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/junctions/{{j}}"
+          }
+        },
+        {
+          "name": "Create Junction B (default NS/EW phases + default timings) -> 201",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/junctions",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"id\": \"junction-b\", \"name\": \"Junction B\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create again with the same id -> 409 JUNCTION_EXISTS",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/junctions",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"id\": \"junction-b\", \"name\": \"Junction B again\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create with an UNSAFE yellow (3 s < 5 s floor) -> 400 INVALID_CONFIG",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/junctions",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"id\": \"junction-unsafe\", \"name\": \"Unsafe\", \"timings\": { \"yellow_ms\": 3000 } }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create with custom phases/timings (longer greens, a T-junction with no WEST approach) -> 201",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/junctions",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id\": \"junction-t{{run}}\",\n  \"name\": \"T-junction\",\n  \"phases\": [\n    { \"id\": \"NS\", \"directions\": [\"NORTH\", \"SOUTH\"] },\n    { \"id\": \"E\", \"directions\": [\"EAST\"] }\n  ],\n  \"timings\": { \"min_green_ms\": 15000, \"max_green_ms\": 90000 }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Unknown junction -> 404 JUNCTION_NOT_FOUND",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/junctions/junction-zzz"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Telemetry",
+      "item": [
+        {
+          "name": "Truck arrives NORTH -> 202 accepted",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/telemetry/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"evt-truck-n-{{run}}\",\n  \"junction_id\": \"{{j}}\",\n  \"direction\": \"NORTH\",\n  \"event_type\": \"VEHICLE_ARRIVED\",\n  \"vehicle_id\": \"truck-n-{{run}}\",\n  \"vehicle_type\": \"TRUCK\",\n  \"sequence_no\": 1,\n  \"timestamp\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "SAME event_id again (payload changed on purpose) -> 200 { status: \"duplicate\" }, no state change",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/telemetry/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"evt-truck-n-{{run}}\",\n  \"junction_id\": \"{{j}}\",\n  \"direction\": \"EAST\",\n  \"event_type\": \"VEHICLE_ARRIVED\",\n  \"vehicle_id\": \"someone-else\",\n  \"vehicle_type\": \"EMERGENCY\",\n  \"sequence_no\": 9,\n  \"timestamp\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Forklift arrives EAST -> 202. NS stays GREEN: its truck scores 1+3=4 vs the forklift's 1+2=3, and EW must",
+          "description": "beat NS by x1.2. EW gets served when NS empties (next-but-one request), when wait time tips the score, or at max_green (60 s).",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/telemetry/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"evt-fork-e-{{run}}\",\n  \"junction_id\": \"{{j}}\",\n  \"direction\": \"EAST\",\n  \"event_type\": \"VEHICLE_ARRIVED\",\n  \"vehicle_id\": \"fork-e-{{run}}\",\n  \"vehicle_type\": \"FORKLIFT\",\n  \"sequence_no\": 1,\n  \"timestamp\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Batch (array): one result per event, in order -> 200 { results: [...] }",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/telemetry/events",
+            "body": {
+              "mode": "raw",
+              "raw": "[\n  { \"event_id\": \"evt-b1-{{run}}\", \"junction_id\": \"{{j}}\", \"direction\": \"SOUTH\", \"event_type\": \"VEHICLE_ARRIVED\",\n    \"vehicle_id\": \"emp-s-{{run}}\", \"vehicle_type\": \"EMPLOYEE_VEHICLE\", \"sequence_no\": 1, \"timestamp\": \"{{$isoTimestamp}}\" },\n  { \"event_id\": \"evt-b2-{{run}}\", \"junction_id\": \"{{j}}\", \"direction\": \"WEST\", \"event_type\": \"VEHICLE_ARRIVED\",\n    \"vehicle_id\": \"fork-w-{{run}}\", \"vehicle_type\": \"FORKLIFT\", \"sequence_no\": 1, \"timestamp\": \"{{$isoTimestamp}}\" },\n  { \"event_id\": \"evt-b1-{{run}}\", \"junction_id\": \"{{j}}\", \"direction\": \"SOUTH\", \"event_type\": \"VEHICLE_ARRIVED\",\n    \"vehicle_id\": \"emp-s-{{run}}\", \"vehicle_type\": \"EMPLOYEE_VEHICLE\", \"sequence_no\": 1, \"timestamp\": \"{{$isoTimestamp}}\" }\n]",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Vehicle leaves: the truck clears NORTH (seq 2) -> 202. NS queue is now empty and EW isn't, so once min_green (10 s)",
+          "description": "has passed the scheduler switches: NS YELLOW (5 s) -> ALL_RED (2 s) -> EW GREEN. Check the history requests below.\n(Skip the batch request above if you want this to be the only waiting traffic: it adds a SOUTH vehicle to NS.)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/telemetry/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"evt-truck-n-clear-{{run}}\",\n  \"junction_id\": \"{{j}}\",\n  \"direction\": \"NORTH\",\n  \"event_type\": \"VEHICLE_CLEARED\",\n  \"vehicle_id\": \"truck-n-{{run}}\",\n  \"vehicle_type\": \"TRUCK\",\n  \"sequence_no\": 2,\n  \"timestamp\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "OUT-OF-ORDER 1/2: CLEARED (seq 2) arrives BEFORE its ARRIVED -> 200 ignored CLEAR_WITHOUT_ARRIVAL (queue stays >= 0, tombstone kept)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/telemetry/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"evt-late-clear-{{run}}\",\n  \"junction_id\": \"{{j}}\",\n  \"direction\": \"WEST\",\n  \"event_type\": \"VEHICLE_CLEARED\",\n  \"vehicle_id\": \"late-{{run}}\",\n  \"vehicle_type\": \"FORKLIFT\",\n  \"sequence_no\": 2,\n  \"timestamp\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "OUT-OF-ORDER 2/2: the late ARRIVED (seq 1) -> 200 ignored OUT_OF_ORDER (vehicle is NOT queued)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/telemetry/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"evt-late-arrive-{{run}}\",\n  \"junction_id\": \"{{j}}\",\n  \"direction\": \"WEST\",\n  \"event_type\": \"VEHICLE_ARRIVED\",\n  \"vehicle_id\": \"late-{{run}}\",\n  \"vehicle_type\": \"FORKLIFT\",\n  \"sequence_no\": 1,\n  \"timestamp\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "MALFORMED: bad sequence_no, unknown vehicle_type, bad timestamp, missing vehicle_id -> 400 VALIDATION_ERROR with per-field details",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/telemetry/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"evt-bad-{{run}}\",\n  \"junction_id\": \"{{j}}\",\n  \"direction\": \"NORTH\",\n  \"event_type\": \"VEHICLE_ARRIVED\",\n  \"vehicle_type\": \"BICYCLE\",\n  \"sequence_no\": -1,\n  \"timestamp\": \"yesterday\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "MALFORMED: not JSON at all -> 400 INVALID_JSON",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/telemetry/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"event_id\": \"oops\",",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Unknown junction -> 404 (nothing in the request is applied)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/telemetry/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"evt-nowhere-{{run}}\",\n  \"junction_id\": \"junction-zzz\",\n  \"direction\": \"NORTH\",\n  \"event_type\": \"VEHICLE_ARRIVED\",\n  \"vehicle_id\": \"x\",\n  \"vehicle_type\": \"TRUCK\",\n  \"sequence_no\": 1,\n  \"timestamp\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Emergency preemption",
+      "item": [
+        {
+          "name": "EMERGENCY arrives EAST -> mode EMERGENCY; if NS is green: YELLOW 5 s -> ALL_RED 2 s -> EW GREEN (min_green ignored)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/telemetry/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"evt-amb-{{run}}\",\n  \"junction_id\": \"{{j}}\",\n  \"direction\": \"EAST\",\n  \"event_type\": \"VEHICLE_ARRIVED\",\n  \"vehicle_id\": \"amb-{{run}}\",\n  \"vehicle_type\": \"EMERGENCY\",\n  \"sequence_no\": 1,\n  \"timestamp\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "While EMERGENCY: a manual request -> 409 EMERGENCY_ACTIVE",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/junctions/{{j}}/commands",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"type\": \"MANUAL_GREEN_REQUEST\", \"phase\": \"NS\", \"operator_id\": \"alice\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Emergency vehicle clears -> back to AUTOMATIC",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/telemetry/events",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event_id\": \"evt-amb-clear-{{run}}\",\n  \"junction_id\": \"{{j}}\",\n  \"direction\": \"EAST\",\n  \"event_type\": \"VEHICLE_CLEARED\",\n  \"vehicle_id\": \"amb-{{run}}\",\n  \"vehicle_type\": \"EMERGENCY\",\n  \"sequence_no\": 2,\n  \"timestamp\": \"{{$isoTimestamp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Operator commands (intents only; nothing accepts a signal colour)",
+      "item": [
+        {
+          "name": "Manual green EW for 60 s -> 202 (mode MANUAL; clearance sequence still applies)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/junctions/{{j}}/commands",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"type\": \"MANUAL_GREEN_REQUEST\", \"command_id\": \"cmd-manual-{{run}}\", \"phase\": \"EW\", \"operator_id\": \"alice\", \"duration_s\": 60 }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Same command_id again -> same result, duplicate: true, not re-applied",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/junctions/{{j}}/commands",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"type\": \"MANUAL_GREEN_REQUEST\", \"command_id\": \"cmd-manual-{{run}}\", \"phase\": \"EW\", \"operator_id\": \"alice\", \"duration_s\": 60 }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "A second operator's request WHILE signals are changing -> 409 TRANSITION_IN_PROGRESS",
+          "description": "(send within ~7 s of a switch starting; once stable on GREEN, last writer wins instead)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/junctions/{{j}}/commands",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"type\": \"MANUAL_GREEN_REQUEST\", \"phase\": \"NS\", \"operator_id\": \"bob\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Return to automatic -> 202 (200 ALREADY_AUTOMATIC if it already is)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/junctions/{{j}}/commands",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"type\": \"RETURN_TO_AUTOMATIC\", \"operator_id\": \"alice\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Unknown phase -> 400 UNKNOWN_PHASE",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/junctions/{{j}}/commands",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"type\": \"MANUAL_GREEN_REQUEST\", \"phase\": \"XY\", \"operator_id\": \"alice\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Duration above the 300 s cap -> 400 INVALID_DURATION",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/junctions/{{j}}/commands",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"type\": \"MANUAL_GREEN_REQUEST\", \"phase\": \"EW\", \"operator_id\": \"alice\", \"duration_s\": 900 }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Trying to write a raw signal state -> 400 (no such command exists)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/junctions/{{j}}/commands",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"type\": \"SET_SIGNAL\", \"direction\": \"NORTH\", \"signal\": \"GREEN\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "History (append-only audit log)",
+      "item": [
+        {
+          "name": "Latest 50 entries (newest first)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/junctions/{{j}}/history?limit=50"
+          }
+        },
+        {
+          "name": "The full NS -> EW switch, oldest first: SIGNAL_COMMAND_SENT rows read",
+          "description": "ALL_RED, NS GREEN, NS YELLOW, ALL_RED, EW GREEN",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/junctions/{{j}}/history?event_type=SIGNAL_COMMAND_SENT&order=asc"
+          }
+        },
+        {
+          "name": "Why it switched (scores, reason)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/junctions/{{j}}/history?event_type=PHASE_SWITCH_DECIDED"
+          }
+        },
+        {
+          "name": "Filter by direction",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/junctions/{{j}}/history?direction=EAST"
+          }
+        },
+        {
+          "name": "Filter by mode the entry was written in",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/junctions/{{j}}/history?mode=EMERGENCY"
+          }
+        },
+        {
+          "name": "Time window (ISO-8601, inclusive)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/junctions/{{j}}/history?from=2026-01-01T00:00:00Z&to=2030-01-01T00:00:00Z&limit=20"
+          }
+        },
+        {
+          "name": "Next page: pass next_cursor from the previous response",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/junctions/{{j}}/history?limit=20&cursor=20"
+          }
+        },
+        {
+          "name": "Duplicates and out-of-order events are audited too",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/junctions/{{j}}/history?event_type=TELEMETRY_DUPLICATE_IGNORED"
+          }
+        },
+        {
+          "name": "Unknown event_type -> 400",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/junctions/{{j}}/history?event_type=NOT_A_TYPE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Controller simulation (desired vs actual)",
+      "item": [
+        {
+          "name": "Controller stops auto-acking: commands now wait for /controller/ack",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/controller/mode",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"junction_id\": \"{{j}}\", \"mode\": \"MANUAL\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "NACK the pending command -> DEGRADED, desired ALL_RED (fail-safe command sent)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/controller/ack",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"junction_id\": \"{{j}}\", \"result\": \"NACK\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "RETURN_TO_AUTOMATIC now -> 409 SIGNALS_NOT_CONFIRMED_SAFE (ALL_RED not confirmed yet)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/junctions/{{j}}/commands",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"type\": \"RETURN_TO_AUTOMATIC\", \"operator_id\": \"alice\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "ACK the fail-safe ALL_RED -> actual = ALL_RED (still DEGRADED until an operator returns it)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/controller/ack",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"junction_id\": \"{{j}}\", \"result\": \"ACK\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "ACK a specific (old) command id -> ignored, audited STALE_ACK_IGNORED",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/controller/ack",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"junction_id\": \"{{j}}\", \"command_id\": \"{{j}}-c1\", \"result\": \"ACK\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Delayed ACK 5 s (> 3 s ack timeout) -> junction goes DEGRADED at 3 s; the late ACK is then stale",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/controller/ack",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"junction_id\": \"{{j}}\", \"result\": \"DELAYED_ACK\", \"delay_ms\": 5000 }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "DIVERGE: controller ACKs but reports different (safe) signals -> DEGRADED, audited STATE_DIVERGENCE",
+          "description": "A command that lights anything is reported as all RED; an ALL_RED command as the previous state.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/controller/ack",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"junction_id\": \"{{j}}\", \"result\": \"DIVERGE\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "UNSAFE: controller reports conflicting greens -> FAIL_SAFE immediately, actual = UNKNOWN",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/controller/ack",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"junction_id\": \"{{j}}\", \"result\": \"UNSAFE\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Controller OFFLINE -> FAIL_SAFE, actual = UNKNOWN",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/controller/mode",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"junction_id\": \"{{j}}\", \"mode\": \"OFFLINE\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "ACK while OFFLINE -> 409 CONTROLLER_OFFLINE",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/controller/ack",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"junction_id\": \"{{j}}\", \"result\": \"ACK\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Back to normal: the FAIL_SAFE ALL_RED gets re-sent and auto-acked; then RETURN_TO_AUTOMATIC",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/controller/mode",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"junction_id\": \"{{j}}\", \"mode\": \"AUTO_ACK\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Unknown result -> 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/controller/ack",
+            "body": {
+              "mode": "raw",
+              "raw": "{ \"junction_id\": \"{{j}}\", \"result\": \"MAYBE\" }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Realtime",
+      "item": [
+        {
+          "name": "SSE stream: `snapshot` on connect and after every change, `audit` rows, heartbeat every 15 s.",
+          "description": "REST Client buffers streams; easier in a browser tab or: curl -N http://localhost:3001/api/junctions/junction-a/stream",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "text/event-stream"
+              }
+            ],
+            "url": "{{base}}/junctions/{{j}}/stream"
+          }
+        }
+      ]
+    }
+  ]
+}

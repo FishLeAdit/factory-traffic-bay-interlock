@@ -6,7 +6,7 @@ emergency vehicles. Junction A is seeded on first boot; more junctions can be cr
 
 - **Backend:** Node 22, TypeScript (strict), Express 5, zod, SQLite (`better-sqlite3`), vitest
 - **Frontend:** Vite, React 19, TanStack Query, SSE with a polling fallback
-- **Tests:** 143 backend tests (domain, persistence, actor concurrency, crash recovery, HTTP)
+- **Tests:** 148 backend tests (domain, persistence, actor concurrency, crash recovery, HTTP)
 
 ## Contents
 
@@ -24,7 +24,40 @@ Also: [Operator Console & demo script](#operator-console--demo-script) · [API r
 
 ## 0. Quick start
 
-_To be completed at the end of the build: install, `npm run dev`, `npm test`, ports, database location and reset._
+Requires **Node.js 22+** and npm. (`better-sqlite3` installs a prebuilt binary on Windows, macOS
+and Linux.)
+
+```bash
+npm install     # installs both workspaces (backend, frontend)
+npm run dev     # API on http://localhost:3001, Operator Console on http://localhost:5173
+```
+
+Open **http://localhost:5173**. Vite proxies `/api` to the backend on port 3001.
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Backend (tsx watch) and frontend (Vite) together |
+| `npm test` | Backend test suite: 148 vitest tests (domain, persistence, concurrency, recovery, HTTP) |
+| `npm run typecheck` | TypeScript check of both workspaces |
+| `npm run build` | Type-check and build the backend (`backend/dist`) and the frontend (`frontend/dist`) |
+| `npm start` | Run the built backend (API only) |
+| `npm run db:reset` | Delete the local database (refuses while the server is running) |
+| `npm run docs:postman` | Regenerate `docs/postman_collection.json` from `docs/api.http` |
+
+**Database:** SQLite at `backend/data/interlock.db` (gitignored), created on first start. An empty
+database is seeded with `junction-a`. Environment variables: `PORT` (default 3001) and `DB_PATH`.
+The console's dev proxy expects the API on 3001.
+
+**Starting over:**
+- **"Clear all queues"** in the console sends a normal `VEHICLE_CLEARED` event for every queued
+  vehicle. Queues empty and an emergency ends, but the history stays.
+- **`npm run db:reset`** (with the server stopped) deletes the database, so the next start seeds a
+  fresh `junction-a`. It is a developer tool on purpose: inside the running system the audit log is
+  immutable, and no API can delete it.
+
+**Calling the API directly:** [`docs/api.http`](docs/api.http) has one request per endpoint,
+including malformed, duplicate and out-of-order cases (VS Code REST Client). The same requests
+are in [`docs/postman_collection.json`](docs/postman_collection.json) for Postman.
 
 ---
 
@@ -486,20 +519,209 @@ the ACK round trip.
 
 ## 5. Implementation Status & Next Steps
 
-_To be completed at the end of the build: ✅ / 🟡 / ❌ status table, cuts, and next steps._
+✅ done · 🟡 done with a stated limitation · ❌ not built
+
+| Brief item | Status | Notes |
+|---|---|---|
+| §1 Layer separation: REST, pure domain engine, persistence, controller adapter | ✅ | Domain purity is enforced by a test |
+| §1 No hardcoded Junction A | ✅ | Everything keyed by `junction_id`; `junction-a` is only seeded on an empty database |
+| §2.1 No conflicting greens | ✅ | Checked before every command and on every reported state; randomized test (20 seeds × 1000 steps) |
+| §2.2 Clearance GREEN → YELLOW 5 s → ALL_RED 2 s → GREEN | 🟡 | Always used in normal operation, with timers counted from the controller's ACK. Fault and restart paths drop straight to ALL_RED without YELLOW (§4 trade-off) |
+| §2.3 Clients send intents, never signal states | ✅ | No endpoint accepts a signal colour |
+| §2.4 Desired vs actual; divergence or timeout → DEGRADED / FAIL_SAFE | ✅ | ACK timeout 3 s; `DIVERGE` / `UNSAFE` simulator replies added to demonstrate divergence |
+| §3A Telemetry: validation, dedup by `event_id`, out-of-order, queues never below 0 | ✅ | |
+| §3B Documented scoring formula; no blocking sleep | ✅ | Timing is deadlines in state plus a 250 ms tick |
+| §3C Emergency preemption, manual override, documented policies | ✅ | §2 above |
+| §3D Concurrency strategy | 🟡 | Per-junction actor plus optimistic version check. Single process only (see next steps) |
+| §3D Controller ACK / NACK / OFFLINE / delayed ACK API | ✅ | Plus `DIVERGE` and `UNSAFE` |
+| §3D Filterable immutable history | ✅ | SQLite triggers block UPDATE and DELETE; filters by type, direction, mode, time; cursor paging |
+| §3D Create / configure a junction | ✅ | API: id, name, phases, timings. Console form: id, name, timings (custom phases are API-only) |
+| §3D Crash recovery: persistence + documented protocol | ✅ | §3 above; tested, and checked by hand with a hard kill |
+| §4.1 Live intersection view: desired vs actual, queues, mode, controller status, real-time | ✅ | SSE with 1 s polling fallback |
+| §4.2 Simulation panel and 1-click concurrent stress test | ✅ | |
+| §4.3 Filterable audit history | ✅ | Server-side filters |
+| §4.4 Junction switching and creation; loading, disabled and error states | ✅ | |
+| §5 README sections and API collection | ✅ | `docs/api.http` and a generated Postman collection |
+| Frontend automated tests | 🟡 | None. The console was checked in a headless browser (layout, stress test, offline banner, animations, reduced motion); the backend has 148 tests |
+| MQTT transport (bonus) | ❌ | Not built |
+
+Cuts from the original plan: only MQTT (an optional bonus).
+
+### Next steps
+
+1. **MQTT transport:** an adapter beside the REST routes that feeds the same `actor.enqueue()`
+   (telemetry in, controller commands and replies over topics). The domain would not change.
+2. **Several backend instances:** the in-process actor serialises inputs for one process only.
+   Across instances, each junction needs a single owner: a per-junction advisory lock or lease in
+   PostgreSQL (or row locks with `SELECT … FOR UPDATE`), with the existing version column as the
+   backstop.
+3. **A real controller adapter** (for example Modbus or OPC UA) behind the `SignalController`
+   port, reporting actual lamp state; plus integration with the hardware conflict monitor and a
+   flashing-red mode for a lost link.
+4. **Authentication and roles:** operators vs viewers, with `operator_id` taken from the
+   authenticated identity instead of the request body.
+5. **Metrics and alerting:** ACK latency, queue lengths and wait times, time spent in each mode,
+   faults (for example a Prometheus endpoint).
+6. **Restart recovery with YELLOW** if the product owner confirms it (§4, question 1).
+7. **Frontend tests:** component tests for the stream hook, plus a Playwright run of the demo script.
+8. **Audit retention:** archive old audit rows to cold storage without breaking immutability.
 
 ---
 
 ## 6. AI / Tool Usage
 
-_To be completed at the end of the build._
+**Claude Code** (Anthropic's agentic coding tool, running Claude Sonnet and Opus models) was used
+throughout, in the terminal and in VS Code.
+
+**How the work was organised.** The brief was first turned into a written decision record
+(architecture rules, policies, interpretations) and a phased plan, each phase with a time box and a
+"done when" check. Claude Code then implemented the plan one phase at a time, and each phase was
+checked against its "done when" line before being committed. Both documents are kept locally and are
+not part of the submission; the decisions that matter are copied into §1–§4 of this README.
+
+**What Claude Code did:**
+- Wrote most of the code and tests: the domain engine, persistence, the actor and registry, the
+  HTTP API, the simulated controller, the Operator Console, `docs/api.http` and the Postman
+  generator.
+- Drafted this README from the code, then corrected it against the code line by line.
+- Verified each step: the backend test suite (148 tests), type checks and builds, and screenshots
+  of the console in a headless browser.
+- Cross-checked the brief, the decision record and the code against each other. This found and
+  fixed several real gaps:
+  - the console left manual-green enabled during transitions, contrary to brief §4.4;
+  - controller divergence (invariant 4) could not be triggered from the API, hence `DIVERGE`;
+  - the decision record described restart recovery inaccurately (it said YELLOW first; the code
+    goes straight to ALL_RED). This README describes the code and lists the behaviour as a
+    trade-off and an open question;
+  - several draft README claims did not match the code.
+- Proposed options where the brief left room, for example how to offer a "reset" without
+  breaking the immutable audit log (an audited "Clear all queues" plus a developer-only
+  `db:reset`, instead of a delete endpoint).
+
+**What the author decided:** scope and priorities (for example simplifying the console and adding
+animations, writing the README's core sections before the console revamp, keeping the traffic
+simulator optional and after the README), and which of Claude Code's proposals to adopt.
+
+> **TODO (author, before submitting):** describe in your own words what you reviewed yourself, what
+> you changed by hand, and which decisions were yours from the start (for example the stack and
+> the decision record). Then delete this note.
 
 ---
 
 ## Operator Console & demo script
 
-_To be completed after the console revamp._
+### What's on screen
+
+- **Header:** whether the API is reachable, and whether live updates arrive over SSE ("live", the
+  dot blinks on each update) or by 1 s polling.
+- **Banners:** backend offline; live stream lost (polling until it reconnects); a rejected command,
+  explained in plain language (for example, why a 409 happened and what to do next).
+- **Junction bar:** one tab per junction with its mode. **+ New junction** creates one: id, name and
+  optional timings. Unsafe timings (yellow under 5 s) are rejected by the server and the reason is
+  shown.
+- **Intersection card:**
+  - a status strip: mode, controller status, stage and its countdown;
+  - per approach, a **WANT** light (what the engine ordered) next to an **ACTUAL** light (what the
+    controller confirmed; `?` when unknown), a queue-count badge and the queued vehicles;
+  - a ring around the centre counts down the stage timer and spins while a command awaits its ACK;
+    a marching outline marks any approach where WANT ≠ ACTUAL; a pulsing frame marks DEGRADED or
+    FAIL_SAFE.
+- **Details:** only what currently applies: fault alerts (including `EMERGENCY_DURING_FAULT`), the
+  pending controller command and its ACK timeout, a manual override and its expiry, queued
+  emergencies. Scheduler scores are under "Scheduler details".
+- **Simulation:**
+  - *Vehicles:* pick a type (including emergency), then **Arrive** or **Clear** per direction, or
+    **Clear all queues**. Clear is a sensor report that the vehicle has gone: vehicles stay queued,
+    even on green, until something reports them gone.
+  - *Operator:* **Manual green** per phase (disabled during a transition) and **Return to automatic**.
+  - *Simulated controller:* mode **AUTO ACK** (confirms every command after 0.3 s), **MANUAL** (you
+    answer) or **OFFLINE**; replies **ACK**, **NACK**, **OFFLINE**, **Delayed ACK 5 s**, **Diverge**.
+- **Concurrent stress test:** fires five conflicting requests in the same tick and lists each
+  response with its status and response time.
+- **Audit log:** the append-only history, filtered on the server by event type, direction and mode.
+  New rows are highlighted as they arrive.
+
+Animations only reflect changes reported by the server, and all of them are switched off when the
+operating system asks for reduced motion.
+
+### Demo script
+
+Start from a fresh database: stop the server, `npm run db:reset`, `npm run dev`, open
+http://localhost:5173. Junction A starts with NS green.
+
+1. **Scheduling and starvation.** Truck: Arrive North ×3. Forklift: Arrive North ×2. NS stays green.
+   Employee vehicle: Arrive East. NS outscores EW, but max green caps NS at 60 s, so EW gets green
+   within at most 60 s of NS turning green. Once a vehicle has waited over 60 s, the starvation
+   bonus (+1000) also makes its phase win on score. Scores are under Details → Scheduler details. Vehicles stay queued until cleared, so the junction keeps
+   alternating; tidy up with Clear all queues.
+2. **Emergency preemption.** With NS green, choose Emergency vehicle and Arrive East. The mode becomes
+   EMERGENCY at once; NS YELLOW 5 s → ALL-RED 2 s → EW GREEN, without waiting for min green. Clear
+   East (Emergency vehicle still selected): the mode returns to AUTOMATIC.
+3. **Manual override.** Press Manual green for the phase that is red: the mode becomes MANUAL and the
+   transition starts. During YELLOW and ALL-RED the Manual green buttons are disabled; a request sent
+   anyway (stress-test request 4, or `api.http`) gets 409 `TRANSITION_IN_PROGRESS`. Return to
+   automatic ends it (or wait 120 s for `MANUAL_EXPIRED`).
+4. **NACK → DEGRADED.** Set the controller to MANUAL. Press Manual green for the red phase: the
+   YELLOW command now waits for a reply ("awaiting ACK"). Press NACK: the junction goes DEGRADED and
+   all-red is commanded. Return to automatic now fails (409, all-red not confirmed). Press ACK, then
+   Return to automatic: AUTOMATIC again.
+5. **Timeout, divergence, offline.** Still in MANUAL, the next command waits for a reply. Press
+   Delayed ACK 5 s: after 3 s with no ACK the junction goes DEGRADED (`CONTROLLER_TIMEOUT`), and the
+   late ACK is ignored (`STALE_ACK_IGNORED`). ACK, Return to automatic. On the next pending command
+   press **Diverge**: DEGRADED with `STATE_DIVERGENCE`, and the ACTUAL lights show what the
+   controller reported. ACK, Return to automatic. Set the controller to OFFLINE: FAIL_SAFE, ACTUAL
+   shows `?`. Set it back to AUTO ACK: all-red is re-sent and confirmed, then Return to automatic.
+6. **Duplicates and out-of-order telemetry.** The stress test's request 5 resends an `event_id`
+   and gets 200 `duplicate`. In `api.http` (or Postman), the duplicate and out-of-order requests show
+   a CLEARED arriving before its ARRIVED: the queue never goes negative and the late ARRIVED is
+   ignored (`TELEMETRY_OUT_OF_ORDER_IGNORED`).
+7. **Concurrent stress test.** Press Run stress test: the duplicate is deduped, the emergency wins,
+   and the manual request is rejected with 409 (or accepted and then cancelled, if it is processed
+   first). The audit log shows all of it as one serial sequence with consecutive numbers.
+8. **Multiple junctions.** + New junction → `junction-b`, `Junction B`. It gets its own tab, mode,
+   queues and audit log, and actions on one junction don't affect the other. (Try yellow = 3 s to see
+   the safety floor reject it.)
+9. **Crash recovery.** During a YELLOW (for example right after step 2's emergency arrival), kill the
+   backend hard. Windows: `netstat -ano | findstr :3001`, then `taskkill /F /PID <pid>`. macOS/Linux:
+   `kill -9 $(lsof -ti :3001)`. Run `npm run dev` again: the audit log shows
+   `RECOVERED_AFTER_RESTART`, a confirmed ALL_RED, then GREEN for the phase it was heading to, with
+   queues and history intact. (Ctrl+C also works, but that is a graceful shutdown.)
 
 ## API reference
 
-_To be completed: endpoint table and the request collection in [`docs/api.http`](docs/api.http)._
+All endpoints are under `/api`. Errors always have the shape
+`{ "error": { "code": "...", "message": "...", "details": ... } }`. Every request below, including
+malformed, duplicate and out-of-order cases, is in [`docs/api.http`](docs/api.http) and
+[`docs/postman_collection.json`](docs/postman_collection.json).
+
+| Method | Path | Purpose | Success | Errors |
+|---|---|---|---|---|
+| GET | `/health` | Liveness, plus each junction's mode and stage | 200 | |
+| GET | `/junctions` | Snapshots of all junctions | 200 | |
+| POST | `/junctions` | Create a junction: `{ id, name, phases?, timings? }` | 201 | 400 invalid or unsafe config, 409 id exists |
+| GET | `/junctions/:id` | Snapshot: mode, stage, desired and actual signals, queues, pending command, controller status, scores | 200 | 404 |
+| GET | `/junctions/:id/stream` | SSE: `snapshot` on connect and after every change, `audit` rows, heartbeat every 15 s | 200 | 404 |
+| POST | `/junctions/:id/commands` | `MANUAL_GREEN_REQUEST { phase, operator_id, duration_s?, command_id? }` or `RETURN_TO_AUTOMATIC { operator_id, command_id? }` | 202 applied, 200 no-op | 400 invalid, 404, 409 conflicts with current state |
+| GET | `/junctions/:id/history` | Audit log; `?event_type=&direction=&mode=&from=&to=&limit=&cursor=&order=`, newest first by default | 200 `{ items, next_cursor }` | 400, 404 |
+| POST | `/telemetry/events` | One event or an array (below) | 202 accepted; 200 duplicate or ignored; array: 200 `{ results }` | 400 malformed, 404 unknown junction |
+| POST | `/controller/ack` | Simulated controller reply: `{ junction_id, result, command_id?, delay_ms? }`, result `ACK`, `NACK`, `OFFLINE`, `DELAYED_ACK`, `DIVERGE` or `UNSAFE` | 202 delivered or scheduled | 400, 404, 409 controller offline |
+| POST | `/controller/mode` | Simulated controller mode: `{ junction_id, mode: AUTO_ACK \| MANUAL \| OFFLINE }` | 200 | 400, 404 |
+
+A telemetry event:
+
+```json
+{
+  "event_id": "evt-123",
+  "junction_id": "junction-a",
+  "direction": "NORTH",
+  "event_type": "VEHICLE_ARRIVED",
+  "vehicle_id": "truck-7",
+  "vehicle_type": "TRUCK",
+  "sequence_no": 1,
+  "timestamp": "2026-12-07T08:00:00Z"
+}
+```
+
+`event_type` is `VEHICLE_ARRIVED` or `VEHICLE_CLEARED`; `vehicle_type` is `EMERGENCY`, `TRUCK`,
+`FORKLIFT` or `EMPLOYEE_VEHICLE`. No endpoint accepts a signal colour: clients send intents and the
+engine decides the signals.
