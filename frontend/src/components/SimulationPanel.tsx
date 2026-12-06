@@ -10,6 +10,7 @@ import {
   type VehicleType,
 } from '../api/types';
 import { row, useActionRunner } from '../hooks/useActionRunner';
+import { TRAFFIC_INTERVAL_MS, useTrafficSimulation } from '../hooks/useTrafficSimulation';
 import { arrival, clearance, newCommandId } from '../lib/events';
 import { ResultList } from './ResultList';
 
@@ -29,9 +30,13 @@ const sentenceCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
  * manual overrides, controller replies. Every button maps to a brief line; nothing else is here.
  * The panel's buttons are disabled while one of its requests is in flight.
  */
-export function SimulationPanel({ junction }: { junction: JunctionView }) {
+export function SimulationPanel({ junction, paused = false }: { junction: JunctionView; paused?: boolean }) {
   const { run, busy, rows } = useActionRunner();
   const [vehicleType, setVehicleType] = useState<VehicleType>('TRUCK');
+  // Off by default so the demo script behaves as written. Resets when the junction changes
+  // (the panel is keyed by junction id) and pauses while the backend is offline.
+  const [simulateTraffic, setSimulateTraffic] = useState(false);
+  const traffic = useTrafficSimulation(junction, simulateTraffic, paused);
 
   const id = junction.id;
   // Brief §4.4: disabled button states during transitions.
@@ -118,9 +123,15 @@ export function SimulationPanel({ junction }: { junction: JunctionView }) {
               </button>
               <button
                 type="button"
-                className="btn-quiet"
+                className={oldestOfType(d) && junction.actual_signals[d] === 'RED' ? 'btn-warn' : 'btn-quiet'}
                 disabled={!oldestOfType(d)}
-                title={oldestOfType(d) ? undefined : `No ${TYPE_LABEL[vehicleType].toLowerCase()} queued at ${d}`}
+                title={
+                  !oldestOfType(d)
+                    ? `No ${TYPE_LABEL[vehicleType].toLowerCase()} queued at ${d}`
+                    : junction.actual_signals[d] === 'RED'
+                      ? 'Reports the vehicle leaving on red (red-light run)'
+                      : 'Reports the vehicle as gone past the stop line'
+                }
                 onClick={() => clear(d)}
               >
                 Clear
@@ -139,6 +150,17 @@ export function SimulationPanel({ junction }: { junction: JunctionView }) {
             Clear all queues ({junction.queue_total})
           </button>
         </div>
+        <label className="toggle">
+          <input type="checkbox" checked={simulateTraffic} onChange={(e) => setSimulateTraffic(e.target.checked)} />
+          <span>Simulate traffic</span>
+        </label>
+        <p className="hint hint--plain">
+          Acts as the stop-line sensors: every {TRAFFIC_INTERVAL_MS / 1000} s, the front vehicle on each approach whose ACTUAL
+          light is green drives through (a normal VEHICLE_CLEARED event). Clear on a red approach reports a red-light run.
+          {simulateTraffic ? ` ${traffic.cleared} vehicle(s) driven through so far.` : ''}
+          {simulateTraffic && paused ? ' Paused while the backend is offline.' : ''}
+          {simulateTraffic && traffic.lastError ? ` Last error: ${traffic.lastError}.` : ''}
+        </p>
       </fieldset>
 
       <fieldset className="group" disabled={busy}>

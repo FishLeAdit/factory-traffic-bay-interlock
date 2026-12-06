@@ -277,3 +277,9 @@ fieldset.group:disabled { opacity: 0.6; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- Phase 8: red-light warning + traffic simulation toggle ---------- */
+.btn-warn { border-color: #9c7d1f; color: var(--yellow); background: #2a2310; }
+.toggle { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 0.9rem; cursor: pointer; }
+.toggle input { width: 18px; height: 18px; min-height: 0; accent-color: var(--accent); }
+.hint--plain { color: var(--muted); }

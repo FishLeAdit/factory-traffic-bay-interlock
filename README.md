@@ -6,7 +6,7 @@ emergency vehicles. Junction A is seeded on first boot; more junctions can be cr
 
 - **Backend:** Node 22, TypeScript (strict), Express 5, zod, SQLite (`better-sqlite3`), vitest
 - **Frontend:** Vite, React 19, TanStack Query, SSE with a polling fallback
-- **Tests:** 148 backend tests (domain, persistence, actor concurrency, crash recovery, HTTP)
+- **Tests:** 150 backend tests (domain, persistence, actor concurrency, crash recovery, HTTP)
 
 ## Contents
 
@@ -37,7 +37,7 @@ Open **http://localhost:5173**. Vite proxies `/api` to the backend on port 3001.
 | Command | What it does |
 |---|---|
 | `npm run dev` | Backend (tsx watch) and frontend (Vite) together |
-| `npm test` | Backend test suite: 148 vitest tests (domain, persistence, concurrency, recovery, HTTP) |
+| `npm test` | Backend test suite: 150 vitest tests (domain, persistence, concurrency, recovery, HTTP) |
 | `npm run typecheck` | TypeScript check of both workspaces |
 | `npm run build` | Type-check and build the backend (`backend/dist`) and the frontend (`frontend/dist`) |
 | `npm start` | Run the built backend (API only) |
@@ -174,6 +174,7 @@ failed write; version conflict; junction independence) and `test/app/dedup.test.
 | Out-of-order `sequence_no` | `last_seq` is kept per vehicle. An event with `sequence_no ≤ last_seq` is ignored (200, `OUT_OF_ORDER`) and audited `TELEMETRY_OUT_OF_ORDER_IGNORED` |
 | Queues never below 0 | Queues are **sets of vehicle ids** per direction, not counters. A CLEARED for a vehicle that isn't queued changes nothing and leaves a tombstone, so a later ARRIVED with a lower `sequence_no` cannot bring it back |
 | Duplicate arrival | A second ARRIVED for a vehicle already queued is ignored (`ALREADY_QUEUED`) |
+| Clearance on red | A CLEARED means the vehicle passed the stop line. It is always applied, but if that approach's confirmed signal is RED it is audited `VEHICLE_CLEARED_ON_RED` (a possible red-light run). Every clearance records the signal it saw |
 
 ---
 
@@ -479,6 +480,13 @@ the ACK round trip.
   returns the same rejection even if the command would now succeed; the client must use a new id.
 - **Wait time uses the server's receive time**, not the sensor timestamp, so clock skew cannot
   affect scoring. The sensor timestamp is kept for audit.
+- **A clearance on red is accepted, not rejected.** Telemetry reports what physically happened;
+  rejecting it would leave a vehicle in the queue that is no longer there. It is audited
+  separately as `VEHICLE_CLEARED_ON_RED` so red-light runs can be found. YELLOW and UNKNOWN are not
+  flagged.
+- **Vehicles never leave by themselves.** The backend removes a vehicle only when a
+  `VEHICLE_CLEARED` arrives; it never invents telemetry when a light turns green. The console's
+  "Simulate traffic" toggle plays the stop-line sensors instead: it is just another telemetry client.
 - **HTTP status for faults:** a command rejected because the junction is in FAIL_SAFE returns
   409 `JUNCTION_FAULT`, like the other state conflicts; 503 is not used.
 
@@ -542,7 +550,8 @@ the ACK round trip.
 | §4.3 Filterable audit history | ✅ | Server-side filters |
 | §4.4 Junction switching and creation; loading, disabled and error states | ✅ | |
 | §5 README sections and API collection | ✅ | `docs/api.http` and a generated Postman collection |
-| Frontend automated tests | 🟡 | None. The console was checked in a headless browser (layout, stress test, offline banner, animations, reduced motion); the backend has 148 tests |
+| Beyond the brief: red-light audit and traffic simulation | ✅ | `VEHICLE_CLEARED_ON_RED`; a "Simulate traffic" toggle that clears vehicles on confirmed green |
+| Frontend automated tests | 🟡 | None. The console was checked in a headless browser (layout, stress test, offline banner, animations, reduced motion); the backend has 150 tests |
 | MQTT transport (bonus) | ❌ | Not built |
 
 Cuts from the original plan: only MQTT (an optional bonus).
@@ -584,7 +593,7 @@ not part of the submission; the decisions that matter are copied into §1–§4 
   HTTP API, the simulated controller, the Operator Console, `docs/api.http` and the Postman
   generator.
 - Drafted this README from the code, then corrected it against the code line by line.
-- Verified each step: the backend test suite (148 tests), type checks and builds, and screenshots
+- Verified each step: the backend test suite (150 tests), type checks and builds, and screenshots
   of the console in a headless browser.
 - Cross-checked the brief, the decision record and the code against each other. This found and
   fixed several real gaps:
@@ -632,7 +641,10 @@ simulator optional and after the README), and which of Claude Code's proposals t
 - **Simulation:**
   - *Vehicles:* pick a type (including emergency), then **Arrive** or **Clear** per direction, or
     **Clear all queues**. Clear is a sensor report that the vehicle has gone: vehicles stay queued,
-    even on green, until something reports them gone.
+    even on green, until something reports them gone. On a red approach the Clear button is shown
+    as a warning, because it reports a red-light run. **Simulate traffic** (off by default) plays
+    the stop-line sensors: every 1.5 s the front vehicle on each approach whose ACTUAL light is
+    green drives through.
   - *Operator:* **Manual green** per phase (disabled during a transition) and **Return to automatic**.
   - *Simulated controller:* mode **AUTO ACK** (confirms every command after 0.3 s), **MANUAL** (you
     answer) or **OFFLINE**; replies **ACK**, **NACK**, **OFFLINE**, **Delayed ACK 5 s**, **Diverge**.
@@ -686,6 +698,10 @@ http://localhost:5173. Junction A starts with NS green.
    `kill -9 $(lsof -ti :3001)`. Run `npm run dev` again: the audit log shows
    `RECOVERED_AFTER_RESTART`, a confirmed ALL_RED, then GREEN for the phase it was heading to, with
    queues and history intact. (Ctrl+C also works, but that is a graceful shutdown.)
+10. **Traffic flow and red-light runs.** Arrive a few trucks on both axes, then turn on Simulate
+    traffic: the green approach drains, the junction switches by itself once that queue is empty,
+    and the other side drains in turn. Turn it off. Then press Clear on a red approach: the audit
+    log shows `VEHICLE_CLEARED_ON_RED`.
 
 ## API reference
 

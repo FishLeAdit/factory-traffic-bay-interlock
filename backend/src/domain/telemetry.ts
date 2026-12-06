@@ -7,6 +7,9 @@ import { DIRECTIONS, type Direction, type Outcome, type QueuedVehicle, type Tele
  *  - Queues are SETS of vehicle_ids per direction, never counters, so they can't go negative.
  *  - sequence_no is scoped per vehicle. An event whose sequence_no is <= the last one applied
  *    for that vehicle is stale (out-of-order or replayed) and is ignored + audited.
+ *  - CLEARED means the vehicle passed the stop line. It is always applied (telemetry reports what
+ *    physically happened), but if that approach's confirmed (actual) signal is RED it is audited
+ *    as VEHICLE_CLEARED_ON_RED: a possible red-light run. Every clearance records the signal seen.
  *  - CLEARED for a vehicle that isn't queued leaves a tombstone (last_seq), so a late ARRIVED
  *    with a lower sequence_no can't resurrect it.
  *  - Strict event_id dedup is enforced by the persistence layer (processed_events PK) in the
@@ -85,10 +88,15 @@ export function applyVehicleEvent(ctx: ReduceContext, ev: TelemetryEvent): Telem
   if (seen?.status === 'PRESENT') {
     const removed = removeVehicle(s.queues, ev.vehicle_id);
     s.vehicle_seq[ev.vehicle_id] = { last_seq: ev.sequence_no, status: 'CLEARED', direction: seen.direction, updated_at: now };
-    ctx.audit('VEHICLE_CLEARED', `${ev.vehicle_id} cleared ${seen.direction}`, {
-      direction: seen.direction,
-      data: { ...auditData, queue_size: s.queues[seen.direction].length },
-    });
+    const signal = s.actual_signals[seen.direction];
+    const onRed = signal === 'RED';
+    ctx.audit(
+      onRed ? 'VEHICLE_CLEARED_ON_RED' : 'VEHICLE_CLEARED',
+      onRed
+        ? `${ev.vehicle_id} cleared ${seen.direction} while its signal was RED (possible red-light run)`
+        : `${ev.vehicle_id} cleared ${seen.direction}`,
+      { direction: seen.direction, data: { ...auditData, queue_size: s.queues[seen.direction].length, signal } },
+    );
     return {
       outcome: outcome('APPLIED', 'CLEARED', `${ev.vehicle_id} cleared`),
       emergencyArrived: false,

@@ -16,6 +16,24 @@ describe('Telemetry ingestion', () => {
     expect(sim.queueSize('NORTH')).toBe(1);
   });
 
+  it('a clearance on a confirmed RED approach is applied but audited as VEHICLE_CLEARED_ON_RED', () => {
+    const sim = new Sim().settle(); // NS green, EW red (confirmed)
+    expect(sim.state.actual_signals.EAST).toBe('RED');
+    sim.arrive('r1', 'EAST', 'TRUCK');
+    expect(sim.clear('r1', 'EAST').outcome.code).toBe('CLEARED');
+    expect(sim.queueSize('EAST')).toBe(0);
+    const entry = sim.audits.at(-1);
+    expect(entry).toMatchObject({ event_type: 'VEHICLE_CLEARED_ON_RED', direction: 'EAST', data: { signal: 'RED' } });
+  });
+
+  it('a clearance on a confirmed GREEN approach is a normal VEHICLE_CLEARED that records the signal', () => {
+    const sim = new Sim().settle();
+    expect(sim.state.actual_signals.NORTH).toBe('GREEN');
+    sim.arrive('g1', 'NORTH', 'TRUCK');
+    sim.clear('g1', 'NORTH');
+    expect(sim.audits.at(-1)).toMatchObject({ event_type: 'VEHICLE_CLEARED', data: { signal: 'GREEN' } });
+  });
+
   it('replaying the same event is a no-op', () => {
     const sim = new Sim().settle();
     const event = {

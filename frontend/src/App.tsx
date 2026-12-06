@@ -79,7 +79,7 @@ export default function App() {
                 <DetailsPanel junction={junction} now={now} />
               </Panel>
               <Panel title="Simulation">
-                <SimulationPanel key={junction.id} junction={junction} />
+                <SimulationPanel key={junction.id} junction={junction} paused={backendDown} />
               </Panel>
               <Panel title="Concurrent stress test">
                 <StressTestButton key={junction.id} junction={junction} />

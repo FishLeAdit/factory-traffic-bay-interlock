@@ -35,9 +35,13 @@ describe('JunctionActor: per-junction serial mailbox', () => {
     expect(all.map((r) => r.seq)).toEqual(all.map((_, i) => i + 1));
     const vehicleRows = all.filter((r) => r.seq > seqBefore);
     expect(vehicleRows).toHaveLength(200);
-    expect(vehicleRows.map((r) => `${r.event_type}:${String(r.data?.vehicle_id)}`)).toEqual(
+    // A clearance on a red approach is audited as VEHICLE_CLEARED_ON_RED; for the ordering check
+    // both count as "cleared", and every on-red row must have recorded a RED signal.
+    const asCleared = (t: string) => (t === 'VEHICLE_CLEARED_ON_RED' ? 'VEHICLE_CLEARED' : t);
+    expect(vehicleRows.map((r) => `${asCleared(r.event_type)}:${String(r.data?.vehicle_id)}`)).toEqual(
       inputs.map((i) => (i.type === 'TELEMETRY' ? `${i.event.event_type}:${i.event.vehicle_id}` : '')),
     );
+    expect(vehicleRows.filter((r) => r.event_type === 'VEHICLE_CLEARED_ON_RED').every((r) => r.data?.signal === 'RED')).toBe(true);
   });
 
   it('stress scenario (the UI stress button): duplicate deduped, emergency wins, manual gets 409-class rejection', async () => {

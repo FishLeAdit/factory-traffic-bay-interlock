@@ -187,6 +187,8 @@ export const AUDIT_EVENT_TYPES = [
   'RECOVERED_AFTER_RESTART',
   'VEHICLE_ARRIVED',
   'VEHICLE_CLEARED',
+  /** A vehicle passed the stop line while its approach showed a confirmed RED (possible red-light run). */
+  'VEHICLE_CLEARED_ON_RED',
   'TELEMETRY_OUT_OF_ORDER_IGNORED',
   'TELEMETRY_ALREADY_QUEUED_IGNORED',
   'TELEMETRY_CLEAR_WITHOUT_ARRIVAL',
