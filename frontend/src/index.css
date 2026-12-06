@@ -1,0 +1,19 @@
+:root {
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: #1a1f2b;
+  background: #f4f5f7;
+}
+
+body {
+  margin: 0;
+}
+
+.app {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.muted { color: #6b7280; }
+.good { color: #15803d; font-weight: 600; }
+.bad { color: #b91c1c; font-weight: 600; }

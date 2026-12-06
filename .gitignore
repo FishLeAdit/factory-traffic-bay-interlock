@@ -1,0 +1,17 @@
+node_modules/
+dist/
+coverage/
+*.log
+.env
+.env.*
+.DS_Store
+
+# SQLite database files
+backend/data/*.db
+backend/data/*.db-*
+
+# Assessment brief (not ours to publish)
+*.docx.pdf
+
+# Local Claude Code settings
+.claude/settings.local.json
