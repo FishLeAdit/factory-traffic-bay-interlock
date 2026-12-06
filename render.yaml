@@ -1,0 +1,20 @@
+# Render blueprint: one web service runs the API and serves the built Operator Console.
+# Deploy: Render dashboard → New → Blueprint → pick this repository → Apply.
+#
+# Free plan notes: the service sleeps after ~15 minutes idle (the first visit then takes about a
+# minute), and its disk is not persistent, so the demo database starts fresh (junction-a seeded)
+# after a restart or redeploy. A paid plan with a persistent disk and DB_PATH on it would keep data.
+services:
+  - type: web
+    name: factory-traffic-bay-interlock
+    runtime: node
+    plan: free
+    # .npmrc (ignore-scripts) makes the install use better-sqlite3's prebuilt Linux binary.
+    # Dev dependencies (TypeScript, Vite) are needed for the build.
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"

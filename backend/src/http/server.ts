@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import express, { type Express, type RequestHandler } from 'express';
 import { makeContext, type ServerDeps } from './context.js';
 import { errorHandler, notFound } from './errors.js';
@@ -45,6 +46,21 @@ export function createServer(deps: ServerDeps): Express {
   app.use('/api', controllerRouter(ctx));
 
   app.use('/api', notFound);
+
+  // Production / deployment: one service serves both the API and the built console, so the page
+  // and /api share an origin (no CORS, no proxy) and SSE works as in development.
+  const staticDir = deps.staticDir;
+  if (staticDir) {
+    app.use(express.static(staticDir));
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' || req.path.startsWith('/api')) {
+        next();
+        return;
+      }
+      res.sendFile(join(staticDir, 'index.html'));
+    });
+  }
+
   app.use(errorHandler);
   return app;
 }

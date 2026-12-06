@@ -6,7 +6,7 @@ emergency vehicles. Junction A is seeded on first boot; more junctions can be cr
 
 - **Backend:** Node 22, TypeScript (strict), Express 5, zod, SQLite (`better-sqlite3`), vitest
 - **Frontend:** Vite, React 19, TanStack Query, SSE with a polling fallback
-- **Tests:** 150 backend tests (domain, persistence, actor concurrency, crash recovery, HTTP)
+- **Tests:** 152 backend tests (domain, persistence, actor concurrency, crash recovery, HTTP)
 
 ## Contents
 
@@ -38,10 +38,10 @@ Open **http://localhost:5173**. Vite proxies `/api` to the backend on port 3001.
 | Command | What it does |
 |---|---|
 | `npm run dev` | Backend (tsx watch) and frontend (Vite) together |
-| `npm test` | Backend test suite: 150 vitest tests (domain, persistence, concurrency, recovery, HTTP) |
+| `npm test` | Backend test suite: 152 vitest tests (domain, persistence, concurrency, recovery, HTTP) |
 | `npm run typecheck` | TypeScript check of both workspaces |
 | `npm run build` | Type-check and build the backend (`backend/dist`) and the frontend (`frontend/dist`) |
-| `npm start` | Run the built backend (API only) |
+| `npm start` | Run the built app (after `npm run build`): API **and** the Operator Console on http://localhost:3001 |
 | `npm run db:reset` | Delete the local database (refuses while the server is running) |
 | `npm run docs:postman` | Regenerate `docs/postman_collection.json` from `docs/api.http` |
 
@@ -59,6 +59,13 @@ The console's dev proxy expects the API on 3001.
 **Calling the API directly:** [`docs/api.http`](docs/api.http) has one request per endpoint,
 including malformed, duplicate and out-of-order cases (VS Code REST Client). The same requests
 are in [`docs/postman_collection.json`](docs/postman_collection.json) for Postman.
+
+**Deployment:** [`render.yaml`](render.yaml) deploys the app to Render as one web service: the
+compiled backend serves both the API and the built console on the same origin, so no proxy or
+CORS setup is needed and the live stream works as it does locally. On Render's free plan the
+service sleeps after about 15 minutes idle (the first visit then takes about a minute), and its
+disk is not persistent, so the demo database starts fresh, with `junction-a` seeded, after a
+restart or redeploy.
 
 ---
 
@@ -552,8 +559,9 @@ the ACK round trip.
 | §4.4 Junction switching and creation; loading, disabled and error states | ✅ | |
 | §5 README sections and API collection | ✅ | `docs/api.http` and a generated Postman collection |
 | Beyond the brief: red-light audit and traffic simulation | ✅ | `VEHICLE_CLEARED_ON_RED`; a "Simulate traffic" toggle that clears vehicles on confirmed green |
+| Deployment (Render, free plan) | 🟡 | One service serves API + console. Free plan: sleeps when idle and has no persistent disk, so the demo database resets on restart (a persistent disk with `DB_PATH` on it would fix that) |
 | Console with custom phase layouts | 🟡 | The engine supports any phase layout (for example a T-junction, API-only). The console's floor plan, vehicle buttons and stress test always show four approaches; an arrival at an approach the junction doesn't serve is rejected with a clear 400 `DIRECTION_NOT_SERVED` |
-| Frontend automated tests | 🟡 | None. The console was checked in a headless browser (layout, stress test, offline banner, animations, reduced motion); the backend has 150 tests |
+| Frontend automated tests | 🟡 | None. The console was checked in a headless browser (layout, stress test, offline banner, animations, reduced motion); the backend has 152 tests |
 | MQTT transport (bonus) | ❌ | Not built |
 
 Cuts from the original plan: only MQTT (an optional bonus).
@@ -595,7 +603,7 @@ not part of the submission; the decisions that matter are copied into §1–§4 
   HTTP API, the simulated controller, the Operator Console, `docs/api.http` and the Postman
   generator.
 - Drafted this README from the code, then corrected it against the code line by line.
-- Verified each step: the backend test suite (150 tests), type checks and builds, and screenshots
+- Verified each step: the backend test suite (152 tests), type checks and builds, and screenshots
   of the console in a headless browser.
 - Cross-checked the brief, the decision record and the code against each other. This found and
   fixed several real gaps:
