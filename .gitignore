@@ -22,3 +22,4 @@ backend/data/*.db-*
 # Local planning / AI instruction files (kept on disk, not submitted)
 CLAUDE.md
 to-do.md
+revamp.md
