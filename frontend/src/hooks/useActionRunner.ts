@@ -12,6 +12,8 @@ export interface ResultRow {
   http: number;
   code: string;
   text: string;
+  /** Milliseconds from firing to the response (stress test only). */
+  ms?: number;
 }
 
 export interface Job {

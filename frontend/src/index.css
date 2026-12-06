@@ -207,3 +207,73 @@ fieldset.group:disabled { opacity: 0.6; }
 .details summary { cursor: pointer; font-size: 0.8rem; color: var(--muted); }
 .group--plain { border: none; padding: 0; }
 .dir-row { grid-template-columns: 70px 1fr 1fr; }
+
+/* =====================================================================================
+   Animations. Each one is triggered by a change in the server snapshot; none invents state.
+   ===================================================================================== */
+
+/* 1. lamps cross-fade (fast: the display must never lag the real state) */
+.lamp { transition: fill 200ms ease, filter 200ms ease; }
+.stopline { transition: fill 200ms ease; }
+
+/* 2. WANT differs from ACTUAL: marching outline until the controller ACKs */
+.block--pending { stroke-dasharray: 6 4; animation: march 0.6s linear infinite; }
+@keyframes march { to { stroke-dashoffset: -10; } }
+
+/* 3. countdown ring around the centre box */
+.ring-track { fill: none; stroke: #1b2330; stroke-width: 5; }
+.ring { fill: none; stroke-width: 5; stroke-linecap: round; transition: stroke-dashoffset 220ms linear, stroke 200ms ease; }
+.ring--green { stroke: var(--green); }
+.ring--yellow { stroke: var(--yellow); }
+.ring--all_red { stroke: var(--red); }
+.ring--idle { opacity: 0.25; }
+.ring--waiting { stroke: var(--yellow); opacity: 0.8; transform-box: view-box; transform-origin: 280px 280px; animation: spin 1.6s linear infinite; }
+@keyframes spin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+
+/* 4. vehicle tokens: slide in from upstream; leave into the junction and fade */
+.token-slot { transition: transform 300ms ease; }
+.token circle { stroke: #0a0e13; stroke-width: 1.5; }
+.token text, .token-more text { font-size: 10px; font-weight: 800; fill: #0a0e13; pointer-events: none; }
+.token--truck circle { fill: #9fb3c8; }
+.token--forklift circle { fill: #f0a030; }
+.token--employee-vehicle circle { fill: #2ec4b6; }
+.token--emergency circle { fill: var(--red); animation: siren 0.9s steps(1) infinite; }
+.token--emergency text { fill: #fff; }
+.token--enter { animation: token-in 300ms ease-out; }
+.token--leave { animation: token-out 450ms ease-in forwards; }
+@keyframes token-in { from { transform: translate(var(--ux), var(--uy)); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes token-out { to { transform: translate(calc(var(--ux) * -1.6), calc(var(--uy) * -1.6)); opacity: 0; } }
+.token-more rect { fill: var(--bg-3); stroke: var(--line); }
+.token-more text { fill: var(--text); }
+
+/* 5. emergency flashes red / blue (tokens and the queue badge) */
+@keyframes siren { 0% { fill: var(--red); } 50% { fill: #3d7dff; } }
+.badge--emergency rect { animation: siren-stroke 0.9s steps(1) infinite; }
+@keyframes siren-stroke { 0% { stroke: var(--red); } 50% { stroke: #3d7dff; } }
+.badge__types { font-size: 9px; }
+
+/* 6. fault hazard frame around the intersection */
+.hazard { fill: none; stroke-width: 6; }
+.hazard--degraded { stroke: var(--yellow); animation: hazard 1.2s ease-in-out infinite; }
+.hazard--fail-safe { stroke: var(--red); animation: hazard 0.8s ease-in-out infinite; }
+@keyframes hazard { 50% { opacity: 0.25; } }
+
+/* 7. mode change: the pill flashes once (it is remounted when the mode changes) */
+.flash-once { display: inline-flex; border-radius: 999px; animation: flash 700ms ease-out; }
+@keyframes flash { from { box-shadow: 0 0 0 6px rgba(74, 163, 255, 0.55); } to { box-shadow: 0 0 0 0 rgba(74, 163, 255, 0); } }
+
+/* 8. new audit rows highlight, then fade */
+.row--new td { animation: row-in 1.6s ease-out; }
+@keyframes row-in { from { background: #1d3a5c; } }
+
+/* 9. live dot blinks once per SSE snapshot (re-keyed per snapshot) */
+.dot.blink { animation: blink 400ms ease-out; }
+@keyframes blink { from { transform: scale(1.8); box-shadow: 0 0 10px var(--green); } }
+
+/* 10. stress-test response times */
+.result__ms { color: var(--accent); font-size: 0.75rem; }
+
+/* Reduced motion: every animation and transition above is switched off. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

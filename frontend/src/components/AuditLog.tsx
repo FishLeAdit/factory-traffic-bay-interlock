@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { DIRECTIONS, MODES, type Direction, type Mode } from '../api/types';
@@ -48,6 +48,14 @@ export function AuditLog({ junctionId, offline }: { junctionId: string; offline:
   });
 
   const filtered = eventType !== '' || direction !== '' || mode !== '';
+
+  // Rows newer than what was on screen at first load get a one-off highlight. Rows are keyed by
+  // seq, so the animation runs once, when the row mounts.
+  const baseline = useRef<number | null>(null);
+  if (history.data && baseline.current === null) {
+    baseline.current = history.data.items.reduce((m, a) => Math.max(m, a.seq), 0);
+  }
+  const isNew = (seq: number) => baseline.current !== null && seq > baseline.current;
 
   return (
     <div className="audit">
@@ -125,7 +133,7 @@ export function AuditLog({ junctionId, offline }: { junctionId: string; offline:
             </thead>
             <tbody>
               {history.data.items.map((a) => (
-                <tr key={a.seq} className={`tone-${tone(a.event_type)}`}>
+                <tr key={a.seq} className={`tone-${tone(a.event_type)} ${isNew(a.seq) ? 'row--new' : ''}`}>
                   <td className="mono">{a.seq}</td>
                   <td className="mono nowrap">{shortTime(a.ts)}</td>
                   <td className="mono small">{a.event_type}</td>

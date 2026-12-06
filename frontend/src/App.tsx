@@ -43,7 +43,8 @@ export default function App() {
         <div className="topbar__status" aria-live="polite">
           <span className={`dot ${health.isError ? 'dot--offline' : health.isPending ? 'dot--unknown' : 'dot--online'}`} />
           {health.isError ? 'API offline' : health.isPending ? 'Checking API…' : 'API online'}
-          <span className={`dot ${stream.offline ? 'dot--offline' : 'dot--online'}`} />
+          {/* re-keyed on every snapshot so the dot blinks once per live update */}
+          <span key={stream.receivedAt} className={`dot ${stream.offline ? 'dot--offline' : 'dot--online blink'}`} />
           {stream.offline ? 'polling' : 'live'}
         </div>
       </header>
@@ -71,7 +72,7 @@ export default function App() {
           <div className="grid">
             <Panel title={`${junction.name} (${junction.id})`} className="panel--intersection">
               <StatusStrip junction={junction} now={now} />
-              <IntersectionView junction={junction} />
+              <IntersectionView junction={junction} now={now} />
             </Panel>
             <div className="col">
               <Panel title="Details">

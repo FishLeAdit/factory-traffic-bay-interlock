@@ -25,3 +25,18 @@ export function remainingMs(deadline: string | null | undefined, now: number): n
 export function formatSeconds(ms: number | null): string {
   return ms === null ? '—' : `${(ms / 1000).toFixed(1)} s`;
 }
+
+/**
+ * Fraction (0..1) of the current stage timer that has elapsed: YELLOW / ALL_RED duration, or
+ * GREEN's min-green. Null while a command awaits its ACK (timers start at the ACK) or when the
+ * stage has no running timer.
+ */
+export function stageProgress(
+  j: { stage_started_at: string | null; stage_ends_at: string | null; pending_command: unknown },
+  now: number,
+): number | null {
+  if (j.pending_command || !j.stage_started_at || !j.stage_ends_at) return null;
+  const start = Date.parse(j.stage_started_at);
+  const end = Date.parse(j.stage_ends_at);
+  return end > start ? Math.min(1, Math.max(0, (now - start) / (end - start))) : 1;
+}

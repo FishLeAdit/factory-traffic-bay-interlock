@@ -47,14 +47,20 @@ export function StressTestButton({ junction }: { junction: JunctionView }) {
     ];
 
     // Start every request before awaiting any of them: same tick, truly concurrent on the wire.
-    const settled = await Promise.allSettled(requests.map((r) => r.send()));
-    const out = settled.map((s, i) => {
-      if (s.status === 'fulfilled') return s.value;
-      const label = requests[i]?.label ?? `request ${i + 1}`;
-      if (!(s.reason instanceof ApiError && s.reason.isNetwork)) report(s.reason, label);
-      return errorRow(label, s.reason);
-    });
-    setRows(out);
+    // Each row records its real response time; rows are listed in the order responses arrived.
+    const t0 = performance.now();
+    const out = await Promise.all(
+      requests.map((r) =>
+        r.send().then(
+          (ok): ResultRow => ({ ...ok, ms: performance.now() - t0 }),
+          (err: unknown): ResultRow => {
+            if (!(err instanceof ApiError && err.isNetwork)) report(err, r.label);
+            return { ...errorRow(r.label, err), ms: performance.now() - t0 };
+          },
+        ),
+      ),
+    );
+    setRows(out.sort((a, b) => (a.ms ?? 0) - (b.ms ?? 0)));
     setRunning(false);
   };
 

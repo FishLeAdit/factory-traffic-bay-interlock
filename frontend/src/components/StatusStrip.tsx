@@ -1,5 +1,5 @@
 import type { JunctionView } from '../api/types';
-import { formatSeconds, remainingMs } from '../hooks/useServerClock';
+import { formatSeconds, remainingMs, stageProgress } from '../hooks/useServerClock';
 import { ModePill } from './ui';
 
 /**
@@ -23,17 +23,15 @@ export function StatusStrip({ junction, now }: { junction: JunctionView; now: nu
   else if (junction.stage === 'GREEN') timer = stageLeft && stageLeft > 0 ? `min green ${formatSeconds(stageLeft)}` : 'min green done';
   else timer = formatSeconds(stageLeft);
 
-  let progress = 0;
-  if (junction.stage_started_at && junction.stage_ends_at && !pending) {
-    const start = Date.parse(junction.stage_started_at);
-    const end = Date.parse(junction.stage_ends_at);
-    progress = end > start ? Math.min(1, Math.max(0, (now - start) / (end - start))) : 1;
-  }
+  const progress = stageProgress(junction, now) ?? 0;
 
   return (
     <div className="strip">
       <div className="strip__row">
-        <ModePill mode={junction.mode} />
+        {/* keyed by mode: remounts (and flashes once) whenever the mode changes */}
+        <span key={junction.mode} className="flash-once">
+          <ModePill mode={junction.mode} />
+        </span>
         <span className="strip__item" title="Signal controller status (simulator mode in brackets)">
           <span className={`dot dot--${junction.controller_status.toLowerCase()}`} /> Controller {junction.controller_status}
           <span className="muted"> ({junction.controller_sim.mode.replace('_', ' ')})</span>
