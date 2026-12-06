@@ -4,6 +4,7 @@ import { ApiError, api } from './api/client';
 import { AuditLog } from './components/AuditLog';
 import { DetailsPanel } from './components/DetailsPanel';
 import { ErrorBanner } from './components/ErrorBanner';
+import { FirstRunHint } from './components/FirstRunHint';
 import { IntersectionView } from './components/IntersectionView';
 import { CreateJunctionForm, JunctionSelector } from './components/JunctionSelector';
 import { SimulationPanel } from './components/SimulationPanel';
@@ -37,15 +38,19 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <div>
-          <h1>Bay Interlock Operator Console</h1>
-          <p className="muted small">Factory traffic &amp; bay interlock: simulation and monitoring</p>
+          <h1>Bay interlock console</h1>
+          <p className="topbar__sub">Traffic signals and bay interlocks on the factory floor</p>
         </div>
         <div className="topbar__status" aria-live="polite">
-          <span className={`dot ${health.isError ? 'dot--offline' : health.isPending ? 'dot--unknown' : 'dot--online'}`} />
-          {health.isError ? 'API offline' : health.isPending ? 'Checking API…' : 'API online'}
-          {/* re-keyed on every snapshot so the dot blinks once per live update */}
-          <span key={stream.receivedAt} className={`dot ${stream.offline ? 'dot--offline' : 'dot--online blink'}`} />
-          {stream.offline ? 'polling' : 'live'}
+          <span>
+            <span className={`dot ${health.isError ? 'dot--offline' : health.isPending ? 'dot--unknown' : 'dot--online'}`} />{' '}
+            {health.isError ? 'API offline' : health.isPending ? 'Checking API…' : 'API online'}
+          </span>
+          <span>
+            {/* re-keyed on every snapshot so the dot blinks once per live update */}
+            <span key={stream.receivedAt} className={`dot ${stream.offline ? 'dot--offline' : 'dot--online blink'}`} />{' '}
+            {stream.offline ? 'Polling every second' : 'Live updates'}
+          </span>
         </div>
       </header>
 
@@ -74,7 +79,8 @@ export default function App() {
               <StatusStrip junction={junction} now={now} />
               <IntersectionView junction={junction} now={now} />
             </Panel>
-            <div className="col">
+            <div className="col desk">
+              <FirstRunHint />
               <Panel title="Details">
                 <DetailsPanel junction={junction} now={now} />
               </Panel>

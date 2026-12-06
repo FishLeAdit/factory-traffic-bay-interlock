@@ -1,6 +1,16 @@
 import type { JunctionView } from '../api/types';
 import { formatSeconds, remainingMs } from '../hooks/useServerClock';
 
+/** Fault reasons from the engine, in operator language. */
+const FAULT_TEXT: Record<string, string> = {
+  CONTROLLER_NACK: 'the controller rejected a command',
+  CONTROLLER_TIMEOUT: 'the controller did not confirm a command in time',
+  CONTROLLER_OFFLINE: 'the controller went offline',
+  STATE_DIVERGENCE: 'the lamps differ from what was commanded',
+  UNSAFE_ACTUAL_REPORTED: 'the controller reported conflicting greens',
+  INVARIANT_VIOLATION: 'an unsafe command was blocked before it reached the lamps',
+};
+
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="kv">
@@ -28,15 +38,15 @@ export function DetailsPanel({ junction, now }: { junction: JunctionView; now: n
     <div className="details">
       {emergencyDuringFault ? (
         <div className="alert alert--danger" role="alert">
-          <strong>EMERGENCY_DURING_FAULT</strong>: an emergency vehicle is waiting, but the junction is {junction.mode.replace('_', ' ')} and
-          held at ALL-RED because its signals cannot be trusted. No preemption until the fault is cleared.
+          <strong>Emergency vehicle waiting during a fault.</strong> The junction stays all-red because its signals cannot be trusted,
+          so there is no preemption until the fault is cleared. (Audit: EMERGENCY_DURING_FAULT)
         </div>
       ) : null}
       {fault ? (
-        <div className="alert alert--warn" role="status">
-          <strong>{junction.mode.replace('_', ' ')}</strong>
-          {junction.fault_reason ? `: ${junction.fault_reason}` : ''}. To recover: the controller must confirm ALL-RED (ACK), then press{' '}
-          <em>Return to automatic</em>.
+        <div className={`alert ${junction.mode === 'FAIL_SAFE' ? 'alert--danger' : 'alert--warn'}`} role="status">
+          <strong>{junction.mode === 'FAIL_SAFE' ? 'Fail-safe' : 'Degraded'}:</strong>{' '}
+          {FAULT_TEXT[junction.fault_reason ?? ''] ?? junction.fault_reason ?? 'controller fault'}. All lights are held red. To recover,
+          the controller must confirm all-red (ACK), then press <em>Return to automatic</em>.
         </div>
       ) : null}
 

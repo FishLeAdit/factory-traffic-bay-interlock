@@ -1,7 +1,11 @@
 import type { CSSProperties } from 'react';
-import { DIRECTIONS, type ActualSignal, type Direction, type JunctionView, type VehicleView, type VehicleType } from '../api/types';
+import { DIRECTIONS, type ActualSignal, type Direction, type JunctionView, type VehicleView } from '../api/types';
 import { usePresence } from '../hooks/usePresence';
 import { stageProgress } from '../hooks/useServerClock';
+import { VEHICLE_LABEL, VehicleGuide, VehicleIcon } from './VehicleIcon';
+
+const dirName = (d: Direction) => d.charAt(0) + d.slice(1).toLowerCase();
+const stageName = (stage: JunctionView['stage']) => (stage === 'ALL_RED' ? 'All-red' : stage === 'YELLOW' ? 'Yellow' : 'Green');
 
 /*
  * Geometry (viewBox 560 × 560): roads are the bands x 220–340 and y 220–340.
@@ -44,7 +48,6 @@ const LANE: Record<Direction, { x: number; y: number }> = {
   WEST: { x: 220, y: 310 },
 };
 const MAX_TOKENS = 6;
-const TYPE_LETTER: Record<VehicleType, string> = { TRUCK: 'T', FORKLIFT: 'F', EMPLOYEE_VEHICLE: 'V', EMERGENCY: '!' };
 const RING_R = 58;
 const RING_C = 2 * Math.PI * RING_R;
 
@@ -112,10 +115,9 @@ function Tokens({ direction, vehicles }: { direction: Direction; vehicles: Vehic
         return (
           <g key={p.key} className="token-slot" style={{ transform: `translate(${pos.x}px, ${pos.y}px)` }}>
             <g className={`token token--${type} ${p.leaving ? 'token--leave' : 'token--enter'}`} style={motion}>
-              <circle r={9} />
-              <text y={3.5} textAnchor="middle">
-                {TYPE_LETTER[p.item.vehicle_type]}
-              </text>
+              <title>{VEHICLE_LABEL[p.item.vehicle_type]}</title>
+              <circle r={9.5} />
+              <VehicleIcon type={p.item.vehicle_type} size={13} x={-6.5} y={-6.5} />
             </g>
           </g>
         );
@@ -144,8 +146,22 @@ export function IntersectionView({ junction, now }: { junction: JunctionView; no
   return (
     <div className="intersection">
       <svg viewBox="0 0 560 560" role="img" aria-label={`Intersection ${junction.name}. Mode ${junction.mode}, stage ${junction.stage}. ${summary}`}>
-        <rect className="ground" x={0} y={0} width={560} height={560} rx={14} />
-        {fault ? <rect className={`hazard hazard--${fault}`} x={3} y={3} width={554} height={554} rx={12} /> : null}
+        <defs>
+          {/* Hazard tape, as taped around an unsafe bay on a factory floor: amber/black when
+              DEGRADED, red/white when FAIL_SAFE. The one loud element; shown only in a fault. */}
+          <pattern id="tape-degraded" width="24" height="24" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="24" height="24" fill="#F0B000" />
+            <rect width="12" height="24" fill="#22282E" />
+          </pattern>
+          <pattern id="tape-fail-safe" width="24" height="24" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="24" height="24" fill="#FFFFFF" />
+            <rect width="12" height="24" fill="#D62E2E" />
+          </pattern>
+        </defs>
+        <rect className="ground" x={0} y={0} width={560} height={560} rx={6} />
+        {fault ? (
+          <rect className="hazard" x={7} y={7} width={546} height={546} rx={3} fill="none" stroke={`url(#tape-${fault})`} strokeWidth={14} />
+        ) : null}
         <rect className="road" x={220} y={0} width={120} height={560} />
         <rect className="road" x={0} y={220} width={560} height={120} />
         <line className="lane" x1={280} y1={0} x2={280} y2={210} />
@@ -165,10 +181,10 @@ export function IntersectionView({ junction, now }: { junction: JunctionView; no
             <g key={d}>
               <rect className={`block ${want !== actual ? 'block--pending' : ''}`} x={x} y={y - 4} width={120} height={132} rx={10} />
               <text className="dir-label" x={x + 60} y={y + 12} textAnchor="middle">
-                {d}
+                {dirName(d)}
               </text>
-              <SignalHead x={x + 32} y={y + 22} signal={want} caption="WANT" />
-              <SignalHead x={x + 88} y={y + 22} signal={actual} caption="ACTUAL" />
+              <SignalHead x={x + 32} y={y + 22} signal={want} caption="Want" />
+              <SignalHead x={x + 88} y={y + 22} signal={actual} caption="Actual" />
             </g>
           );
         })}
@@ -194,10 +210,10 @@ export function IntersectionView({ junction, now }: { junction: JunctionView; no
 
         <rect className="centre" x={236} y={246} width={88} height={68} rx={10} />
         <text className="centre__stage" x={280} y={272} textAnchor="middle">
-          {junction.stage.replace('_', '-')}
+          {stageName(junction.stage)}
         </text>
         <text className="centre__phase" x={280} y={292} textAnchor="middle">
-          {junction.active_phase ? junction.active_phase : junction.next_phase ? `→ ${junction.next_phase}` : 'ALL RED'}
+          {junction.active_phase ? junction.active_phase : junction.next_phase ? `next ${junction.next_phase}` : ''}
         </text>
         {awaitingAck ? (
           <text className="centre__ack" x={280} y={307} textAnchor="middle">
@@ -205,9 +221,13 @@ export function IntersectionView({ junction, now }: { junction: JunctionView; no
           </text>
         ) : null}
       </svg>
-      <p className="legend">
-        <strong>WANT</strong> ordered · <strong>ACTUAL</strong> confirmed by the controller · T truck · F forklift · V employee · ! emergency
-      </p>
+      <div className="map-key">
+        <p>
+          <strong>Want</strong> is the light the engine ordered. <strong>Actual</strong> is what the controller confirmed; a
+          question mark means it has not confirmed anything yet.
+        </p>
+        <VehicleGuide />
+      </div>
     </div>
   );
 }

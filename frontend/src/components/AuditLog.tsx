@@ -145,7 +145,7 @@ export function AuditLog({ junctionId, offline }: { junctionId: string; offline:
               {history.data.items.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="muted">
-                    No matching entries.
+                    No entries match these filters. Clear the filters to see everything.
                   </td>
                 </tr>
               ) : null}

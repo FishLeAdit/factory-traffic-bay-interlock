@@ -621,33 +621,43 @@ simulator optional and after the README), and which of Claude Code's proposals t
 
 ### What's on screen
 
-- **Header:** whether the API is reachable, and whether live updates arrive over SSE ("live", the
-  dot blinks on each update) or by 1 s polling.
+The look follows the "high-performance HMI" practice used in plant control rooms (ISA-101): a calm
+grey screen in which colour is reserved for signal state and abnormal conditions, so a red lamp or a
+fault is the loudest thing on screen. Normal operation (Automatic, controller online) is deliberately
+not green.
+
+- **Header:** whether the API is reachable, and whether updates arrive live over SSE ("Live
+  updates", the dot blinks on each update) or by polling every second.
+- **Try this first:** a short first-run hint for new users; "Got it" hides it for good.
 - **Banners:** backend offline; live stream lost (polling until it reconnects); a rejected command,
   explained in plain language (for example, why a 409 happened and what to do next).
 - **Junction bar:** one tab per junction with its mode. **+ New junction** creates one: id, name and
   optional timings. Unsafe timings (yellow under 5 s) are rejected by the server and the reason is
   shown.
 - **Intersection card:**
-  - a status strip: mode, controller status, stage and its countdown;
-  - per approach, a **WANT** light (what the engine ordered) next to an **ACTUAL** light (what the
-    controller confirmed; `?` when unknown), a queue-count badge and the queued vehicles;
+  - a status strip: mode, controller status, signals and the stage timer;
+  - per approach, a **Want** light (what the engine ordered) next to an **Actual** light (what the
+    controller confirmed; `?` when unknown), a queue-count badge, and the queued vehicles drawn as
+    icons (truck, forklift, employee vehicle, emergency vehicle; the guide under the map names them);
   - a ring around the centre counts down the stage timer and spins while a command awaits its ACK;
-    a marching outline marks any approach where WANT ≠ ACTUAL; a pulsing frame marks DEGRADED or
-    FAIL_SAFE.
+    a marching outline marks any approach where Want ≠ Actual;
+  - in a fault the floor is taped off like an unsafe bay: amber/black tape for DEGRADED, red/white
+    for FAIL_SAFE.
 - **Details:** only what currently applies: fault alerts (including `EMERGENCY_DURING_FAULT`), the
   pending controller command and its ACK timeout, a manual override and its expiry, queued
   emergencies. Scheduler scores are under "Scheduler details".
 - **Simulation:**
-  - *Vehicles:* pick a type (including emergency), then **Arrive** or **Clear** per direction, or
-    **Clear all queues**. Clear is a sensor report that the vehicle has gone: vehicles stay queued,
-    even on green, until something reports them gone. On a red approach the Clear button is shown
-    as a warning, because it reports a red-light run. **Simulate traffic** (off by default) plays
-    the stop-line sensors: every 1.5 s the front vehicle on each approach whose ACTUAL light is
-    green drives through.
-  - *Operator:* **Manual green** per phase (disabled during a transition) and **Return to automatic**.
-  - *Simulated controller:* mode **AUTO ACK** (confirms every command after 0.3 s), **MANUAL** (you
-    answer) or **OFFLINE**; replies **ACK**, **NACK**, **OFFLINE**, **Delayed ACK 5 s**, **Diverge**.
+  - *Vehicles:* each direction has four icon buttons (emergency vehicle, truck, forklift, employee
+    vehicle; a guide above them names each icon). One click adds that vehicle to that approach.
+    **Clear** reports the front vehicle of the approach as gone past the stop line; on a red
+    approach it is shown in amber, because it reports a red-light run. Vehicles stay queued, even
+    on green, until something reports them gone. **Clear all queues** empties every queue.
+    **Simulate traffic** (off by default) plays the stop-line sensors: every 1.5 s the front
+    vehicle on each approach with a confirmed green drives through.
+  - *Operator:* **Manual green** per phase (disabled while the lights are changing, with a note
+    saying why) and **Return to automatic**.
+  - *Controller (simulation):* mode **Auto ACK** (confirms every command after 0.3 s), **Manual** (you
+    answer) or **Offline**; replies **ACK**, **NACK**, **Offline**, **Delayed ACK 5 s**, **Diverge**.
 - **Concurrent stress test:** fires five conflicting requests in the same tick and lists each
   response with its status and response time.
 - **Audit log:** the append-only history, filtered on the server by event type, direction and mode.
@@ -661,14 +671,15 @@ operating system asks for reduced motion.
 Start from a fresh database: stop the server, `npm run db:reset`, `npm run dev`, open
 http://localhost:5173. Junction A starts with NS green.
 
-1. **Scheduling and starvation.** Truck: Arrive North ×3. Forklift: Arrive North ×2. NS stays green.
-   Employee vehicle: Arrive East. NS outscores EW, but max green caps NS at 60 s, so EW gets green
+1. **Scheduling and starvation.** On the North row, click the truck icon 3 times and the forklift
+   icon twice. NS stays green. On the East row, click the employee-vehicle icon. NS outscores EW, but max green caps NS at 60 s, so EW gets green
    within at most 60 s of NS turning green. Once a vehicle has waited over 60 s, the starvation
    bonus (+1000) also makes its phase win on score. Scores are under Details → Scheduler details. Vehicles stay queued until cleared, so the junction keeps
    alternating; tidy up with Clear all queues.
-2. **Emergency preemption.** With NS green, choose Emergency vehicle and Arrive East. The mode becomes
-   EMERGENCY at once; NS YELLOW 5 s → ALL-RED 2 s → EW GREEN, without waiting for min green. Clear
-   East (Emergency vehicle still selected): the mode returns to AUTOMATIC.
+2. **Emergency preemption.** With NS green, click the emergency-vehicle icon on the East row. The
+   mode becomes EMERGENCY at once; NS YELLOW 5 s → ALL-RED 2 s → EW GREEN, without waiting for min
+   green. Press Clear on the East row (the emergency vehicle is the front vehicle there): the mode
+   returns to AUTOMATIC.
 3. **Manual override.** Press Manual green for the phase that is red: the mode becomes MANUAL and the
    transition starts. During YELLOW and ALL-RED the Manual green buttons are disabled; a request sent
    anyway (stress-test request 4, or `api.http`) gets 409 `TRANSITION_IN_PROGRESS`. Return to
@@ -698,7 +709,7 @@ http://localhost:5173. Junction A starts with NS green.
    `kill -9 $(lsof -ti :3001)`. Run `npm run dev` again: the audit log shows
    `RECOVERED_AFTER_RESTART`, a confirmed ALL_RED, then GREEN for the phase it was heading to, with
    queues and history intact. (Ctrl+C also works, but that is a graceful shutdown.)
-10. **Traffic flow and red-light runs.** Arrive a few trucks on both axes, then turn on Simulate
+10. **Traffic flow and red-light runs.** Add a few trucks on North and on East, then turn on Simulate
     traffic: the green approach drains, the junction switches by itself once that queue is empty,
     and the other side drains in turn. Turn it off. Then press Clear on a red approach: the audit
     log shows `VEHICLE_CLEARED_ON_RED`.

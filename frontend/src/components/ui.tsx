@@ -1,8 +1,16 @@
 import type { ReactNode } from 'react';
 import type { Mode } from '../api/types';
 
+const MODE_TEXT: Record<Mode, string> = {
+  AUTOMATIC: 'Automatic',
+  MANUAL: 'Manual',
+  EMERGENCY: 'Emergency',
+  DEGRADED: 'Degraded',
+  FAIL_SAFE: 'Fail-safe',
+};
+
 export function ModePill({ mode }: { mode: Mode }) {
-  return <span className={`pill pill--${mode.toLowerCase().replace('_', '-')}`}>{mode.replace('_', ' ')}</span>;
+  return <span className={`pill pill--${mode.toLowerCase().replace('_', '-')}`}>{MODE_TEXT[mode]}</span>;
 }
 
 export function Panel({
