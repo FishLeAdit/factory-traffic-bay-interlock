@@ -24,20 +24,22 @@ phase's **Done when** line, then commit.
 **Done when:** `npm run dev` starts both, `GET /api/health` returns 200, and the Vite page loads.
 
 ## Phase 1 — Domain engine, pure (2 h) ★ most important
-- [ ] `domain/types.ts`: Direction, PhaseId, Signal, Mode, Stage, VehicleType, JunctionConfig, JunctionState, Input union (TELEMETRY, COMMAND, CONTROLLER_RESULT, TICK, RECOVER), Effect union
-- [ ] `domain/config.ts`: default timings (yellow 5000, all-red 2000, min green 10000, max green 60000, ack timeout 3000), validation that rejects yellow < 5s / all-red < 2s
-- [ ] `domain/invariants.ts`: `assertSafeSignals`, `assertLegalTransition`
-- [ ] `domain/telemetry.ts`: set-based queues, per-vehicle last_seq, tombstones, ignore out-of-order
-- [ ] `domain/scheduler.ts`: `scorePhase`, `chooseNextPhase` (formula from CLAUDE.md)
-- [ ] `domain/reducer.ts`: `reduce(state, input, now) → { state, effects }`
-  - [ ] Stage machine GREEN → YELLOW → ALL_RED → GREEN, with stage timers starting on ACK
-  - [ ] pending_command + ack_deadline; ACK updates actual; NACK/timeout → DEGRADED; OFFLINE → FAIL_SAFE; stale ACK ignored
-  - [ ] Emergency preemption (ignores min_green, retargets mid-clearance, FIFO across directions, cancels manual)
-  - [ ] MANUAL_GREEN_REQUEST / RETURN_TO_AUTOMATIC rules plus expiry
-  - [ ] Every emitted controller command passes the invariants first, or the junction goes to FAIL_SAFE
-  - [ ] AUDIT effect for every meaningful change
-- [ ] Tests (vitest, `backend/test/domain/`): every item in the CLAUDE.md "Tests that must exist" list except the concurrency and recovery tests
-- [ ] Commit: "feat(domain): pure state machine, scheduler, invariants + tests"
+- [x] `domain/types.ts`: Direction, PhaseId, Signal, Mode, Stage, VehicleType, JunctionConfig, JunctionState, Input union (TELEMETRY, OPERATOR_COMMAND, CONTROLLER_RESULT, TICK, RECOVER), Effect union, Outcome
+- [x] `domain/config.ts`: default timings (yellow 5000, all-red 2000, min green 10000, max green 60000, ack timeout 3000), validation that rejects yellow < 5s / all-red < 2s
+- [x] `domain/invariants.ts`: `checkSafeSignals`, `checkLegalTransition` (+ `assertSafeSignals`)
+- [x] `domain/telemetry.ts`: set-based queues, per-vehicle last_seq, tombstones (pruned after 10 min), ignore out-of-order
+- [x] `domain/scheduler.ts`: `scorePhase`, `decideSwitch` (formula from CLAUDE.md)
+- [x] `domain/reducer.ts`: `reduce(state, input, now) → { state, effects, outcome, changed }`
+  - [x] Stage machine GREEN → YELLOW → ALL_RED → GREEN, with stage timers starting on ACK
+  - [x] pending_command + ack_deadline; ACK updates actual; NACK/timeout → DEGRADED; OFFLINE → FAIL_SAFE; stale ACK ignored
+  - [x] Emergency preemption (ignores min_green, retargets mid-clearance, FIFO across directions, cancels manual)
+  - [x] MANUAL_GREEN_REQUEST / RETURN_TO_AUTOMATIC rules plus expiry
+  - [x] Every emitted controller command passes the invariants first, or the junction goes to FAIL_SAFE
+  - [x] AUDIT effect for every meaningful change
+  - [x] RECOVER input (boot/new junction): actual UNKNOWN, forced ALL_RED (domain half of crash recovery)
+- [x] Tests: 92 passing in `backend/test/domain/` (invariants, stage machine, telemetry, scheduler, emergency, manual, controller faults, recovery, randomized 20 seeds × 1000 steps, architecture purity check)
+  - Strict event_id dedup moved to Phase 2 (it needs the DB). The domain already ignores replays because their sequence_no isn't newer.
+- [x] Commit: "feat(domain): pure state machine, scheduler, invariants + tests"
 
 **Done when:** `npm test` passes and the domain folder imports nothing from express or sqlite.
 
@@ -47,7 +49,7 @@ phase's **Done when** line, then commit.
 - [ ] `infra/controller/SignalController.ts` interface + `SimulatedController` (AUTO_ACK / MANUAL / OFFLINE / delayed ack). Acks re-enter through the actor mailbox
 - [ ] `app/junctionActor.ts`: FIFO promise-chain mailbox → reduce → one DB transaction (state + audit + dedup row) → send commands → broadcast
 - [ ] `app/engineRegistry.ts`: load all junctions on boot, seed `junction-a` if the DB is empty, run a 250 ms TICK per junction, recovery path (go to ALL_RED, audit `RECOVERED_AFTER_RESTART`)
-- [ ] Tests: concurrency (200 parallel enqueues), recovery from mid-YELLOW
+- [ ] Tests: concurrency (200 parallel enqueues), event_id dedup (same id, different payload → still deduped), recovery from mid-YELLOW through the real DB
 - [ ] Commit: "feat: sqlite persistence, per-junction actor, simulated PLC"
 
 **Done when:** you can kill the process mid-YELLOW, restart it, and the junction comes back through ALL_RED with queues and the audit log intact.

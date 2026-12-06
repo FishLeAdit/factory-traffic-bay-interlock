@@ -241,6 +241,44 @@ emergency wins, and manual gets 409 or is cancelled. The audit log shows a clean
   audit rows with no gaps.
 - Recovery: save mid-YELLOW, reload, and the junction goes to ALL_RED.
 
+## Domain implementation notes (Phase 1, built)
+
+- Entry point: `reduce(state, input, now)` in `src/domain/reducer.ts`. It returns
+  `{ state, effects, outcome, changed }`. It deep-clones the input and mutates only the private
+  copy. `changed=false` for idle ticks, so the actor can skip the DB write.
+- Inputs: `TELEMETRY`, `OPERATOR_COMMAND`, `CONTROLLER_RESULT` (ACK/NACK/OFFLINE, optional
+  `command_id` and `reported_signals`), `TICK`, `RECOVER` ('BOOT' | 'CREATED').
+  A new junction = `createJunctionState()` followed by `RECOVER('CREATED')`.
+- `outcome.status`: APPLIED | IGNORED | REJECTED, plus a `code`. HTTP mapping for Phase 3:
+  REJECTED with UNKNOWN_PHASE / INVALID_DURATION / DIRECTION_NOT_SERVED → 400; other REJECTED
+  codes (TRANSITION_IN_PROGRESS, EMERGENCY_ACTIVE, JUNCTION_FAULT, SIGNALS_NOT_CONFIRMED_SAFE) → 409;
+  IGNORED → 200 with the code; APPLIED → 202/200.
+- `issue()` in the reducer is the only place signals change. Command ids are deterministic:
+  `${junction_id}-c${command_seq}`.
+- Dedup: the domain ignores any event whose per-vehicle sequence_no isn't newer, so replays are
+  no-ops. **Strict event_id dedup must be done by the actor/DB (Phase 2)**, in the same
+  transaction as the state save.
+
+## Decisions to copy into README §4 (Assumptions)
+
+- The fault path (NACK, timeout, OFFLINE, divergence, invariant violation) drops **straight to
+  ALL_RED without YELLOW**. The brief forbids GREEN→GREEN; a fail-safe drop to all-red can never
+  create a conflict, and it is what a hardware conflict monitor does. Normal operation always
+  uses the full clearance sequence.
+- Escalation: the first NACK/timeout/divergence → DEGRADED. A fault while already DEGRADED (for
+  example, the fail-safe ALL_RED itself is not confirmed) → FAIL_SAFE. OFFLINE or an unsafe
+  reported state → FAIL_SAFE straight away. In FAIL_SAFE, ALL_RED is re-sent every
+  ack_timeout_ms until confirmed.
+- After a restart, if the controller doesn't confirm the recovery ALL_RED within ack_timeout,
+  the junction goes DEGRADED.
+- Wait time uses the **server receive time**, not the sensor timestamp, so clock skew can't
+  affect scoring. The sensor timestamp is kept for audit.
+- A second ARRIVED for a vehicle that's already queued is ignored. Tombstones for cleared
+  vehicles are pruned after 10 min, so a very late duplicate after that would be accepted.
+- Manual override ignores min_green, as emergencies do. Clearance still always applies.
+- The phase model is generic (any number of mutually conflicting phases from config), so a
+  T-junction or 3-phase junction works. No pedestrian or left-turn phases.
+
 ## Conventions
 
 - Small commits with clear messages after each to-do phase (graders may read the history).
